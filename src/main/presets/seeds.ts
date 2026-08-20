@@ -41,7 +41,7 @@ export const SEED_PRESETS: Preset[] = [
     id: 'opencode-glm',
     name: 'OpenCode · GLM',
     command: 'opencode',
-    args: ['-m', 'zai-coding-plan/glm-5.2'],
+    args: ['-m', 'zai-coding-plan/glm-5.3'],
     env: {},
     isSeed: true,
     color: '#7c5cff'

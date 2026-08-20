@@ -18,7 +18,7 @@ export interface OpencodeModel {
 }
 
 export const DEFAULT_OPENCODE_MODELS: OpencodeModel[] = [
-  { id: 'opencode-glm', label: 'GLM', model: 'zai-coding-plan/glm-5.2' },
+  { id: 'opencode-glm', label: 'GLM', model: 'zai-coding-plan/glm-5.3' },
   { id: 'opencode-minimax', label: 'MiniMax', model: 'minimax/MiniMax-M3' }
 ]
 

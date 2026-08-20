@@ -189,7 +189,7 @@ export const OPENCODE_ORCHESTRATOR_MODELS: Array<{
   color: string
   free?: boolean
 }> = [
-  { id: 'orchestrator-opencode-glm', name: 'OpenCode · GLM', model: 'zai-coding-plan/glm-5.2', color: '#7c5cff' },
+  { id: 'orchestrator-opencode-glm', name: 'OpenCode · GLM', model: 'zai-coding-plan/glm-5.3', color: '#7c5cff' },
   { id: 'orchestrator-opencode-minimax', name: 'OpenCode · MiniMax', model: 'minimax/MiniMax-M3', color: '#ff5c8a' },
   {
     id: 'orchestrator-opencode-mimo',

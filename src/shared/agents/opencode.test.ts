@@ -11,7 +11,7 @@ describe('opencode model roster', () => {
 
   it('keeps stable ids, generates safe ids for new labels, drops dupes', () => {
     const raw = JSON.stringify([
-      { id: 'opencode-glm', label: 'GLM', model: 'zai-coding-plan/glm-5.2' },
+      { id: 'opencode-glm', label: 'GLM', model: 'zai-coding-plan/glm-5.3' },
       { label: 'Kimi K3!', model: 'moonshot/kimi-k3' },
       { id: 'opencode-glm', label: 'dupe', model: 'x/y' },
       { id: 'BAD ID', label: 'Weird', model: 'a/b' }
@@ -26,7 +26,7 @@ describe('opencode model roster', () => {
       id: 'opencode-glm',
       name: 'OpenCode · GLM',
       command: 'opencode',
-      args: ['-m', 'zai-coding-plan/glm-5.2'],
+      args: ['-m', 'zai-coding-plan/glm-5.3'],
       env: {},
       isSeed: true,
       color: '#7c5cff'
