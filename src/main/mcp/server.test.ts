@@ -199,14 +199,19 @@ describe('MCP control-plane server', () => {
     }
   })
 
-  it('rejects requests without the correct bearer token', async () => {
+  it('accepts the correct bearer and rejects same-length, shorter and longer wrong tokens', async () => {
     handle = await startMcpServer({ cp: fixture(), token: 'sekret', port: 0 })
-    const response = await fetch(handle.url, {
-      method: 'POST',
-      headers: { 'content-type': 'application/json', authorization: 'Bearer WRONG' },
-      body: '{}'
-    })
-    expect(response.status).toBe(401)
+    for (const token of ['sekreT', 'sekre', 'sekret0']) {
+      const response = await fetch(handle.url, {
+        method: 'POST',
+        headers: { authorization: `Bearer ${token}`, 'content-type': 'application/json' },
+        body: '{}'
+      })
+      expect(response.status).toBe(401)
+      expect(await response.text()).toBe('unauthorized')
+    }
+    const client = await connect(handle.url, 'sekret')
+    await client.close()
   })
 
   it('accepts bare Authorization and X-API-Key token forms', async () => {

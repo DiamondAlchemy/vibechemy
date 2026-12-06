@@ -1,7 +1,7 @@
 import { writePrivateFile } from '../files/writePrivateFile'
 import { DIALOG_KEYS } from '@shared/terminal/dialogKeys'
 import http from 'node:http'
-import { randomBytes, randomUUID } from 'node:crypto'
+import { randomBytes, randomUUID, timingSafeEqual } from 'node:crypto'
 import { createReadStream, lstatSync, readFileSync, statSync } from 'node:fs'
 import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js'
 import { StreamableHTTPServerTransport } from '@modelcontextprotocol/sdk/server/streamableHttp.js'
@@ -24,6 +24,12 @@ export function loadOrCreateToken(file: string): string {
   // Atomic replacement repairs old public modes and replaces links without writing through them.
   writePrivateFile(file, token)
   return token
+}
+
+function tokenMatches(presented: string, expected: string): boolean {
+  const actual = Buffer.from(presented, 'utf8')
+  const wanted = Buffer.from(expected, 'utf8')
+  return actual.length === wanted.length && timingSafeEqual(actual, wanted)
 }
 
 function jsonText(value: unknown): { content: { type: 'text'; text: string }[] } {
@@ -464,7 +470,7 @@ export function startMcpServer(options: {
       const authorization = (request.headers['authorization'] as string | undefined) ?? ''
       const apiKey = (request.headers['x-api-key'] as string | undefined) ?? ''
       const presented = authorization.replace(/^Bearer\s+/i, '').trim() || apiKey.trim()
-      if (presented !== options.token) {
+      if (!tokenMatches(presented, options.token)) {
         response.writeHead(401).end('unauthorized')
         return
       }
