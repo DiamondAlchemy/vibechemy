@@ -142,6 +142,7 @@ export function buildLaunchSpec(input: BuildLaunchSpecInput, deps: BuildLaunchSp
       args,
       cwd,
       env,
+      ...(role.envFromFile && { envFromFile: { ...role.envFromFile } }),
       unsetEnv: [...CLAUDE_UNSET_ENV],
       ...(notice !== undefined ? { notice } : {})
     }
@@ -219,6 +220,7 @@ export function buildLaunchSpec(input: BuildLaunchSpecInput, deps: BuildLaunchSp
     args: finalArgs,
     cwd,
     env,
+    ...(preset.envFromFile && { envFromFile: { ...preset.envFromFile } }),
     unsetEnv: claude ? [...CLAUDE_UNSET_ENV] : [],
     ...(input.notice !== undefined ? { notice: input.notice } : {})
   }

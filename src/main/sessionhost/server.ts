@@ -6,6 +6,7 @@ import { listenLocal } from './socket'
 import { encodeLine, LineReader, MAX_LINE_BYTES } from '../../shared/sessionhost/framing'
 import {
   PROTOCOL_VERSION,
+  FileEnvError,
   type HostInfo,
   requestSchema,
   requestId,
@@ -143,7 +144,12 @@ function serve(
         reply({ id: request.id, ok: true, result })
       }
     } catch (error) {
-      reply({ id: request.id, ok: false, error: error instanceof Error ? error.message : String(error) })
+      reply({
+        id: request.id,
+        ok: false,
+        error: error instanceof Error ? error.message : String(error),
+        ...(error instanceof FileEnvError && { code: error.code })
+      })
     }
   }
   socket.on('error', () => socket.destroy())
@@ -200,7 +206,8 @@ export async function startServer(options: ServerOptions): Promise<RunningServer
     protocol: PROTOCOL_VERSION,
     hostPid: process.pid,
     startedAt: Math.max(0, Date.now()),
-    folderId: options.folderId
+    folderId: options.folderId,
+    envFromFile: true
   }
   const pendingHandshakes = new PendingHandshakes()
   const sockets = new Set<Socket>()

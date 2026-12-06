@@ -17,6 +17,7 @@ import type {
   TaskState
 } from '@shared/types'
 import { resolveArtifact } from '@shared/artifacts/resolve'
+import { FileEnvError } from '@shared/sessionhost/protocol'
 import { buildDigest, startOfDay } from '../activity/digest'
 import type { ActivityLog } from '../activity/ActivityLog'
 import type { MergeResult, DiffResult, MergeService } from '../git/MergeService'
@@ -450,6 +451,7 @@ export class ControlPlane {
 
   /** A spawn failure with its raw text first, then the classified meaning and current headroom. */
   private async explainSpawnError(error: unknown): Promise<Error> {
+    if (error instanceof FileEnvError) return error
     const raw = (error instanceof Error ? error.message : String(error)).trim()
     const headroom = await this.headroom()
     const d = diagnoseFailure(raw, headroom)

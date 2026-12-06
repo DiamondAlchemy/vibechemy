@@ -21,7 +21,8 @@ function proof(role: 'host' | 'client', token: string, clientNonce: string, host
     info.hostPid,
     info.startedAt,
     ...(info.publicationPending ? ['publicationPending'] : []),
-    ...(info.folderId ? ['folderId', info.folderId] : [])
+    ...(info.folderId ? ['folderId', info.folderId] : []),
+    ...(info.envFromFile ? ['envFromFile'] : [])
   ])
   return createHmac('sha256', token).update(transcript).digest('hex')
 }
@@ -41,8 +42,12 @@ export class HostHandshake {
       const hello = helloSchema.safeParse(message)
       if (!hello.success) return { ok: false, error: 'Invalid hello or protocol version' }
       // Previous v3 clients only know the original transcript. Negotiate the extension in hello.
-      const { folderId, ...legacyInfo } = this.info
-      const info = hello.data.folderIdentity && folderId ? this.info : legacyInfo
+      const { folderId, envFromFile, ...base } = this.info
+      const info: HostInfo = {
+        ...base,
+        ...(hello.data.folderIdentity && folderId && { folderId }),
+        ...(hello.data.envFromFile && envFromFile && { envFromFile })
+      }
       const hostNonce = nonce()
       this.expected = proof('client', this.token, hello.data.nonce, hostNonce, info)
       return {
@@ -68,7 +73,13 @@ export async function authenticateClient(
   exchange: (line: object) => Promise<unknown>
 ): Promise<HostInfo> {
   const clientNonce = nonce()
-  const reply = await exchange({ op: 'hello', version: PROTOCOL_VERSION, nonce: clientNonce, folderIdentity: true })
+  const reply = await exchange({
+    op: 'hello',
+    version: PROTOCOL_VERSION,
+    nonce: clientNonce,
+    folderIdentity: true,
+    envFromFile: true
+  })
   const challenge = challengeSchema.safeParse(reply)
   if (!challenge.success) throw new Error('Invalid host proof in hello reply')
   const info = hostInfoSchema.parse(challenge.data)

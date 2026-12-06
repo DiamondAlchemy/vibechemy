@@ -441,6 +441,42 @@ describe('SessionManager end-to-end on createHostTmuxApi (no tmux)', { timeout: 
     await waitFor(() => !pidAlive(ident!.pid!), 'killed pid to exit')
   })
 
+  it('keeps file contents out of the host request, failed row and activity record', async () => {
+    const key = join(dir, 'key')
+    const missing = join(dir, 'missing')
+    const fake = 'obvious-fake-partial-read'
+    writeFileSync(key, fake)
+    const files = { MC_FIRST: key, MC_SECOND: missing }
+    const requests: string[] = []
+    const api = createHostTmuxApi({
+      request: (command) => {
+        requests.push(JSON.stringify(command))
+        return client!.request(command)
+      }
+    })
+    const { manager } = makeManager(
+      [
+        {
+          id: 'lead',
+          name: 'Lead',
+          command: process.execPath,
+          args: [fixturePath, 'stay'],
+          env: {},
+          envFromFile: files
+        }
+      ],
+      api
+    )
+    await expect(manager.spawn('lead', dir, null)).rejects.toMatchObject({ code: 'env-from-file' })
+    const row = [...db.rows.values()][0]
+    expect(row.status).toBe('failed')
+    expect(row.lastOutput).toContain('MC_SECOND: ' + missing)
+    const create = requests.map((line) => JSON.parse(line)).find((cmd) => cmd.op === 'create')
+    expect(create.launch.envFromFile).toEqual(files)
+    expect(activities.at(-1)).toMatchObject({ kind: 'spawn_failed', meta: { kind: 'env-from-file' } })
+    expect(JSON.stringify([requests, row, activities])).not.toContain(fake)
+  })
+
   it('captures startup output and classifies failure when a program dies at startup', async () => {
     const { manager, api } = makeManager([
       { id: 'dies-disk', name: 'Dies Disk', command: process.execPath, args: [fixturePath, 'die-enospc'], env: {} },

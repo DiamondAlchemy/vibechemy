@@ -1,5 +1,7 @@
 import { afterEach, describe, expect, it, vi, type Mock } from 'vitest'
 import { tmpdir } from 'node:os'
+import { renderPosixProgram } from '@shared/launch/posix'
+import { FileEnvError } from '@shared/sessionhost/protocol'
 import { join } from 'node:path'
 import { openDatabase } from '../db/database'
 import { recoverClaudeLaunchArgs } from '@shared/sessions/claudeSwitch'
@@ -8,6 +10,7 @@ import { profileLaunchEnv } from '../presets/claudeProfileConfig'
 import { SessionManager, type TmuxApi } from './SessionManager'
 import type { ContextProvider } from '../context/ContextProvider'
 import type { ClaudeSessionEvidence } from './claudeSession'
+import { parsePaneLaunch } from './parsePaneLaunch'
 
 const sid = 'ab222222-2222-4222-8222-222222222222'
 const databases: ReturnType<typeof openDatabase>[] = []
@@ -85,6 +88,51 @@ function fixture(): {
 }
 
 describe('switch one Claude pane in place', () => {
+  it('keeps the original role files on switch, failed switch rollback, and reopen', async () => {
+    const { manager, presets, tmux } = fixture()
+    const files = { MC_TEST_ROLE: join(tmpdir(), 'role-token') }
+    presets.get('profile-p1-orch')!.envFromFile = files
+    const row = await manager.spawn('profile-p1-orch', tmpdir(), null)
+    expect(await manager.switchAccount(row.id, 'p2')).toMatchObject({ ok: true })
+    expect(tmux.respawnPane.mock.calls[0][3]).toEqual(files)
+    expect(manager.rowById(row.id)?.presetId).toBe('orchestrator')
+    vi.mocked(manager.discoverClaudeConversation).mockResolvedValue({ sessionId: null, state: 'unknown' })
+    tmux.respawnPane.mockImplementationOnce(async () => { tmux.isPaneLive.mockResolvedValue(false) })
+    tmux.respawnPane.mockImplementationOnce(async () => { tmux.isPaneLive.mockResolvedValue(true) })
+    expect(await manager.switchAccount(row.id, 'p1', true)).toMatchObject({ ok: false, rolledBack: true })
+    const [, target, rollback] = tmux.respawnPane.mock.calls
+    expect(target[2]).toContain('printf')
+    expect(rollback[2]).not.toContain('printf')
+    expect([target[3], rollback[3]]).toEqual([files, files])
+    await manager.kill(row.id)
+    expect(await manager.reopen(row.id)).toMatchObject({ ok: true })
+    expect(tmux.newDetachedSession.mock.calls.at(-1)![4]).toEqual(files)
+  })
+
+  it('keeps the running account when the host refuses its replacement before spawn', async () => {
+    const { manager, tmux, presets } = fixture()
+    presets.get('profile-p1-orch')!.envFromFile = { MC_ROLE: join(tmpdir(), 'missing-role-file') }
+    const row = await manager.spawn('profile-p1-orch', tmpdir(), null)
+    tmux.respawnPane.mockRejectedValueOnce(new FileEnvError('Cannot read the role file'))
+    expect(await manager.switchAccount(row.id, 'p2')).toEqual({ ok: false, message: 'Cannot read the role file' })
+    expect(tmux.respawnPane).toHaveBeenCalledTimes(1)
+    expect(manager.rowById(row.id)).toMatchObject({ status: 'running', accountProfileId: 'p1' })
+  })
+
+  it('keeps the running account when its replacement fails POSIX file validation', async () => {
+    const { manager, tmux, presets } = fixture()
+    const row = await manager.spawn('profile-p1-orch', tmpdir(), null)
+    presets.get('profile-p1-orch')!.envFromFile = { MC_ROLE: 'relative' }
+    tmux.respawnPane.mockImplementation(async (_pane, cwd, command, files) => {
+      renderPosixProgram(parsePaneLaunch(cwd, command, files))
+    })
+    expect(await manager.switchAccount(row.id, 'p2')).toEqual({
+      ok: false, message: 'Provide an absolute file path for MC_ROLE.'
+    })
+    expect(tmux.respawnPane).toHaveBeenCalledTimes(1)
+    expect(manager.rowById(row.id)).toMatchObject({ status: 'running', accountProfileId: 'p1' })
+  })
+
   it('keeps reopen slots stable across switch and an app restart', async () => {
     const { manager, db, presets, tmux } = fixture()
     const a = await manager.spawn('profile-p1-orch', tmpdir(), null)
@@ -409,7 +457,9 @@ describe('switch one Claude pane in place', () => {
       picker: false
     })
     expect(tmux.newDetachedSession).toHaveBeenCalledTimes(2)
-    expect(tmux.respawnPane).toHaveBeenCalledWith('%1', before.cwd, expect.stringContaining(`--resume ${sid}`))
+    expect(tmux.respawnPane).toHaveBeenCalledWith(
+      '%1', before.cwd, expect.stringContaining(`--resume ${sid}`), undefined
+    )
     const command = tmux.respawnPane.mock.calls[0][2]
     expect(command).toContain('CLAUDE_CONFIG_DIR=/fixture/p2/config')
     expect(command).toContain('--model sonnet --permission-mode manual --disallowedTools Write,Edit')

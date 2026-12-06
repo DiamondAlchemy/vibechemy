@@ -8,7 +8,15 @@ it('sends only a nonce hello and stops before client proof when the peer fails h
   const exchange = vi.fn(async () => ({ ...identity, nonce: '1'.repeat(64), proof: '0'.repeat(64) }))
   await expect(authenticateClient('test-key', exchange)).rejects.toThrow(/host proof/i)
   expect(exchange.mock.calls).toEqual([
-    [{ op: 'hello', version: PROTOCOL_VERSION, folderIdentity: true, nonce: expect.stringMatching(/^[0-9a-f]{64}$/) }]
+    [
+      {
+        op: 'hello',
+        version: PROTOCOL_VERSION,
+        folderIdentity: true,
+        envFromFile: true,
+        nonce: expect.stringMatching(/^[0-9a-f]{64}$/)
+      }
+    ]
   ])
 })
 function challengeFor(clientNonce: string): {
@@ -74,9 +82,20 @@ it.each(['replaced', 'removed'])('rejects a host challenge whose signed folder I
   expect(exchange).toHaveBeenCalledOnce()
 })
 
+it('rejects a file-environment capability added to an old host challenge', async () => {
+  const host = new HostHandshake('test-key', identity)
+  await expect(
+    authenticateClient('test-key', async (message) => {
+      const reply = host.accept(message)
+      if (!reply.ok) throw new Error(reply.error)
+      return { ...(reply.result as object), envFromFile: true }
+    })
+  ).rejects.toThrow(/host proof/i)
+})
+
 it('keeps both v3 proofs byte-compatible for a client that predates folder identity', () => {
   const clientNonce = '1'.repeat(64)
-  const host = new HostHandshake('test-key', { ...identity, folderId: 'a'.repeat(64) })
+  const host = new HostHandshake('test-key', { ...identity, folderId: 'a'.repeat(64), envFromFile: true })
   const reply = host.accept({ op: 'hello', version: 3, nonce: clientNonce })
   if (!reply.ok) throw new Error(reply.error)
   const challenge = challengeSchema.parse(reply.result)
@@ -87,6 +106,7 @@ it('keeps both v3 proofs byte-compatible for a client that predates folder ident
       )
       .digest('hex')
   expect(challenge.folderId).toBeUndefined()
+  expect(challenge.envFromFile).toBeUndefined()
   expect(challenge.proof).toBe(legacyProof('host'))
   expect(host.accept({ op: 'authenticate', proof: legacyProof('client') })).toEqual({ ok: true, result: null })
 })

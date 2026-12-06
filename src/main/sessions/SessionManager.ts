@@ -17,6 +17,7 @@ import { ContextProvider } from '../context/ContextProvider'
 import { StandardsStore } from '../standards/StandardsStore'
 import { isGitRepo, currentRef, addWorktree, provisionNodeModules } from './worktree'
 import { sessionBackend as tmuxDefault, type LiveCensus } from './backend'
+import { FileEnvError } from '@shared/sessionhost/protocol'
 import { verifyStartup, StartupExitError, type StartupProbe } from './startup'
 import { waitForPaneStable, type PaneStableOpts } from './paneReady'
 import { hasCliComposer, isClaudeCli } from '@shared/sessions/cliKind'
@@ -412,8 +413,11 @@ export class SessionManager {
           : null
         : uuid()
       : null
+    // Switching an account can change the chip's preset ID. The original role still owns its tools.
+    const launchRole = opts.launchPresetId ? (this.presets.get(opts.launchPresetId) ?? preset) : preset
     const launchPreset = {
       ...preset,
+      envFromFile: launchRole.envFromFile,
       args: claude ? claudeConversationArgs(sandbox.args, claudeSessionId, resume) : sandbox.args,
       env: {
         ...(claude && opts.claudeProfileId === null ? withoutAccountEnv(preset.env) : preset.env),
@@ -526,7 +530,7 @@ export class SessionManager {
         }
       }
       asked = true
-      await this.tmux.newDetachedSession(tmuxName, runCwd, command, true)
+      await this.tmux.newDetachedSession(tmuxName, runCwd, command, true, launchPreset.envFromFile)
       await verifyStartup(tmuxName, {
         live: this.tmux.isPaneLive,
         capture: this.tmux.capturePane,
@@ -553,7 +557,8 @@ export class SessionManager {
       // An activity row outlives the session row's discard: the failure, its classification and the
       // machine headroom at that moment stay attributable after the card is gone.
       const headroom = await this.headroom().catch(() => null)
-      const d = diagnoseFailure(`${raw}\n${startupOutput}`, headroom)
+      const failureText = startupOutput.trim() ? `Process exited during startup: ${startupOutput.trim()}` : raw
+      const d = diagnoseFailure(failureText, headroom)
       this.activity.record({
         projectId,
         kind: 'spawn_failed',
@@ -651,7 +656,9 @@ export class SessionManager {
     if (this.switching.has(id)) return { ok: false, message: 'This pane is already switching accounts' }
     this.switching.add(id)
     let launched = false
-    let rollback: { row: SessionRecord; paneId: string; command: string } | undefined
+    let rollback:
+      | { row: SessionRecord; paneId: string; command: string; envFromFile?: Preset['envFromFile'] }
+      | undefined
     try {
       const row = this.rowById(id)
       if (!row || !['running', 'detached'].includes(row.status))
@@ -719,6 +726,7 @@ export class SessionManager {
       rollback = {
         row,
         paneId: pane.paneId,
+        envFromFile: role.envFromFile,
         command: this.launchCommand({
           ...preset,
           args: claudeConversationArgs(args, current.sessionId, originalResume),
@@ -737,7 +745,7 @@ export class SessionManager {
       const identityRefresh = await this.requestClaudeIdentityRefresh(profileId)
       this.switchGeneration.set(id, (this.switchGeneration.get(id) ?? 0) + 1)
       launched = true
-      await this.tmux.respawnPane(pane.paneId, row.cwd, command)
+      await this.tmux.respawnPane(pane.paneId, row.cwd, command, role.envFromFile)
       await verifyStartup(pane.paneId, {
         live: this.tmux.isPaneLive,
         capture: this.tmux.capturePane,
@@ -790,14 +798,15 @@ export class SessionManager {
       }
     } catch (error) {
       const message = error instanceof Error ? error.message : String(error)
-      if (launched && rollback) {
+      // Both backends raise FileEnvError before replacing the running program.
+      if (launched && rollback && !(error instanceof FileEnvError)) {
         try {
           // A legacy profile process owns only its store, not the Default config it shares.
           // Invalidating Default here could repopulate it with the profile's identity.
           const identityRefresh = legacyClaudeProfileId(rollback.row)
             ? { at: rollback.row.accountVerifiedAfter ?? 0, unverified: true }
             : await this.requestClaudeIdentityRefresh(rollback.row.accountProfileId ?? null)
-          await this.tmux.respawnPane(rollback.paneId, rollback.row.cwd, rollback.command)
+          await this.tmux.respawnPane(rollback.paneId, rollback.row.cwd, rollback.command, rollback.envFromFile)
           await verifyStartup(rollback.paneId, {
             live: this.tmux.isPaneLive,
             capture: this.tmux.capturePane,

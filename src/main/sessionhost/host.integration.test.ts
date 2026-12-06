@@ -20,7 +20,7 @@ import { authenticateClient, HostHandshake } from './auth'
 import type { Socket } from 'node:net'
 import { EventEmitter, once } from 'node:events'
 import { createInterface } from 'node:readline'
-import { PROTOCOL_VERSION } from '../../shared/sessionhost/protocol'
+import { FileEnvError, PROTOCOL_VERSION } from '../../shared/sessionhost/protocol'
 import { tmpdir } from 'node:os'
 import { basename, dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -99,7 +99,11 @@ it('delivers exactly one cursor-position reply with no viewer attached', async (
 
 it('describe returns the current info and last launch to a reconnected client', async () => {
   const describe = { op: 'describe', name } as const
+  const path = join(dir, 'bearer-file')
+  writeFileSync(path, 'obvious-fake-reconnect-bearer')
+  const envFromFile = { MC_TEST_BEARER: path }
   const original = {
+    envFromFile,
     ...launch('plain'),
     file: basename(process.execPath),
     env: { PATH: dirname(process.execPath), TERM: 'as requested' },
@@ -110,7 +114,12 @@ it('describe returns the current info and last launch to a reconnected client', 
   expect(await client.request(describe)).toEqual({ ...info, launch: original })
   const cwd = join(dir, 'replacement cwd')
   mkdirSync(cwd)
-  const replacement = { ...launch('plain'), cwd, args: [fixture, 'plain', inputLog, '', 'a "quoted" argument'] }
+  const replacement = {
+    ...launch('plain'),
+    envFromFile,
+    cwd,
+    args: [fixture, 'plain', inputLog, '', 'a "quoted" argument']
+  }
   await client.request({ op: 'respawn', name, launch: replacement })
   await expect.poll(() => capture(), { timeout: 5000 }).toContain('READY')
   await client.request({ op: 'resize', name, cols: 72, rows: 8 })
@@ -121,6 +130,62 @@ it('describe returns the current info and last launch to a reconnected client', 
   expect(current).toMatchObject({ serial: info.serial, dead: false, cols: 72, rows: 8 })
   expect(await client.request(describe)).toEqual({ ...current, launch: replacement })
   await expect(client.request({ op: 'describe', name: 'missing' })).rejects.toThrow('Unknown session')
+})
+
+it('refuses create and respawn before sending file references to a host without the capability', async () => {
+  const accept = HostHandshake.prototype.accept
+  const legacy = vi.spyOn(HostHandshake.prototype, 'accept').mockImplementation(function (this: HostHandshake, hello) {
+    // Model a v3 peer which ignores the new hello field and signs the original transcript.
+    if (hello && typeof hello === 'object' && 'envFromFile' in hello) {
+      return accept.call(this, { ...hello, envFromFile: undefined })
+    }
+    return accept.call(this, hello)
+  })
+  try {
+    client.close()
+    client = await SessionClient.connect(socket, token)
+    expect(client.hostInfo.envFromFile).toBeUndefined()
+    const live = await create('plain')
+    const requests = vi.spyOn(SessionHost.prototype, 'run')
+    try {
+      const spec = { ...launch('plain'), envFromFile: { MC_TEST: join(dir, 'file') } }
+      await expect(
+        client.request({ op: 'create', name: 'other', cols: 40, rows: 6, launch: spec })
+      ).rejects.toBeInstanceOf(FileEnvError)
+      await expect(client.request({ op: 'respawn', name, launch: spec })).rejects.toThrow(
+        'Choose File > Quit and Close All Panes, then start the app again. This closes every pane.'
+      )
+      expect(requests).not.toHaveBeenCalled()
+      expect(await client.request({ op: 'census' })).toEqual([live])
+    } finally {
+      requests.mockRestore()
+    }
+  } finally {
+    legacy.mockRestore()
+  }
+})
+
+it.each([
+  ['missing', undefined],
+  ['empty', ''],
+  ['CRLF', 'obvious-fake\r\n'],
+  ['whitespace', ' \t'],
+  ['two lines', 'a\nb\n']
+] as const)('reports a typed %s file refusal and keeps the previous program', async (_kind, contents) => {
+  const live = await create('plain')
+  const file = join(dir, 'secret-file')
+  if (contents !== undefined) writeFileSync(file, contents)
+  const spec = { ...launch('plain'), envFromFile: { MC_TEST: file } }
+  const failure = {
+    name: 'FileEnvError',
+    code: 'env-from-file',
+    message: 'Cannot read a nonempty file for MC_TEST: ' + file
+  }
+  await expect(client.request({ op: 'create', name: 'other', cols: 40, rows: 6, launch: spec })).rejects.toMatchObject(
+    failure
+  )
+  await expect(client.request({ op: 'respawn', name, launch: spec })).rejects.toMatchObject(failure)
+  expect(await client.request({ op: 'census' })).toEqual([live])
 })
 
 it('survives a client disconnect with the same pid and 300 history rows', async () => {
@@ -290,7 +355,15 @@ it('closes after an invalid host proof having sent only a nonce hello', async ()
     expect(close).toHaveBeenCalledOnce()
     await (close.mock.contexts[0] as SessionClient).closed
     expect(received.mock.calls).toEqual([
-      [{ op: 'hello', version: PROTOCOL_VERSION, folderIdentity: true, nonce: expect.stringMatching(/^[0-9a-f]{64}$/) }]
+      [
+        {
+          op: 'hello',
+          version: PROTOCOL_VERSION,
+          folderIdentity: true,
+          envFromFile: true,
+          nonce: expect.stringMatching(/^[0-9a-f]{64}$/)
+        }
+      ]
     ])
   } finally {
     received.mockRestore()
@@ -629,7 +702,12 @@ it.each([-1, -86400000])('authenticates a new host born at pre-epoch time %i', a
 
 it('exposes the same host identity to clients connecting at different times', async () => {
   const identity = client.hostInfo
-  expect(identity).toEqual({ protocol: PROTOCOL_VERSION, hostPid: process.pid, startedAt: expect.any(Number) })
+  expect(identity).toEqual({
+    protocol: PROTOCOL_VERSION,
+    hostPid: process.pid,
+    startedAt: expect.any(Number),
+    envFromFile: true
+  })
   expect(identity.startedAt).toBeGreaterThan(0)
   expect(identity.startedAt).toBeLessThanOrEqual(Date.now())
   await create('plain')

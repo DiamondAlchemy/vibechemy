@@ -58,6 +58,8 @@ export interface Preset {
   command: string
   args: string[]
   env: Record<string, string>
+  /** Read these variables from their absolute file paths when starting the pane. */
+  envFromFile?: Record<string, string>
   /** Managed Claude account, prepared at every spawn (including restore/failover). */
   claudeProfileId?: string
   defaultCwd?: string
