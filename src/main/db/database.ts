@@ -58,5 +58,14 @@ export function openDatabase(file: string): DB {
   ensureColumn(db, 'sessions', 'callsign', 'TEXT')
   ensureColumn(db, 'sessions', 'last_output', 'TEXT')
   ensureColumn(db, 'sessions', 'last_exit_code', 'INTEGER')
+  ensureColumn(db, 'projects', 'sort_order', 'INTEGER')
+  ensureColumn(db, 'sessions', 'account_profile_id', 'TEXT') // config isolation proven at spawn, including login panes
+  ensureColumn(db, 'sessions', 'claude_session_id', 'TEXT')
+  ensureColumn(db, 'sessions', 'account_verified_after', 'INTEGER')
+  ensureColumn(db, 'sessions', 'account_identity_unverified', 'INTEGER NOT NULL DEFAULT 0')
+  ensureColumn(db, 'sessions', 'pane_label', 'TEXT')
+  ensureColumn(db, 'sessions', 'launch_preset_id', 'TEXT')
+  ensureColumn(db, 'sessions', 'claude_launch_args', 'TEXT') // role/model/permissions, private to the launch seam
+  ensureColumn(db, 'sessions', 'account_email', 'TEXT') // billing login captured at spawn — identity only, never tokens
   return db
 }

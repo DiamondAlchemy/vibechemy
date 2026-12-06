@@ -33,9 +33,7 @@ interface Stored {
 export const CANVAS_DECOR_CHANGED = 'mc:canvas-decor'
 
 /** file:// URL for a background picture, percent-encoding each path segment. */
-export function bgFileUrl(path: string): string {
-  return 'file://' + path.split('/').map(encodeURIComponent).join('/')
-}
+export { localFileUrl as bgFileUrl } from '@shared/filePath'
 
 export const canvasDecorKey = (projectId: string | null): string => `mc.canvasdecor.${projectId ?? 'scratch'}`
 

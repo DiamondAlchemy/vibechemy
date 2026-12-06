@@ -1,5 +1,21 @@
 import { describe, it, expect } from 'vitest'
-import { BLOCK_BEGIN, BLOCK_END, nativeFileName, mergeManagedBlock, stripManagedBlock, buildBrief } from './projection'
+import {
+  BLOCK_BEGIN,
+  BLOCK_END,
+  nativeFileName,
+  mergeManagedBlock,
+  stripManagedBlock,
+  buildBrief,
+  type LearningsBrief
+} from './projection'
+
+const lb = (body: string, over: Partial<LearningsBrief> = {}): LearningsBrief => ({
+  body,
+  elided: 0,
+  fullPath: '/proj/.vibechemy/learnings',
+  menu: [],
+  ...over
+})
 
 describe('nativeFileName', () => {
   it('maps CLI commands to their native context file', () => {
@@ -9,6 +25,8 @@ describe('nativeFileName', () => {
     expect(nativeFileName('codex')).toBe('AGENTS.md')
     expect(nativeFileName('opencode')).toBe('AGENTS.md')
     expect(nativeFileName('agy')).toBe('AGENTS.md')
+    expect(nativeFileName('kimi')).toBe('AGENTS.md')
+    expect(nativeFileName('kimi --model k2')).toBe('AGENTS.md')
     expect(nativeFileName('zsh')).toBeNull()
     expect(nativeFileName('sleep')).toBeNull()
     expect(nativeFileName('sh')).toBeNull()
@@ -66,9 +84,9 @@ describe('stripManagedBlock', () => {
 
 describe('buildBrief', () => {
   it('includes project name, global and project sections when present', () => {
-    const b = buildBrief({ projectName: 'Example Project', global: 'I am Test User', project: 'Next.js dashboard' })
-    expect(b).toContain('Example Project')
-    expect(b).toContain('I am Test User')
+    const b = buildBrief({ projectName: 'Sample App', global: 'I am Operator', project: 'Next.js dashboard' })
+    expect(b).toContain('Sample App')
+    expect(b).toContain('I am Operator')
     expect(b).toContain('Next.js dashboard')
   })
   it('omits empty sections gracefully', () => {
@@ -86,7 +104,7 @@ describe('buildBrief', () => {
       projectName: 'X',
       global: 'g',
       project: 'PROJBODY',
-      learnings: 'LEARNED_THING',
+      learnings: lb('LEARNED_THING'),
       includeProject: false
     })
     expect(b).not.toContain('PROJBODY')
@@ -105,7 +123,43 @@ describe('buildBrief', () => {
     )
   })
   it('places normative standards ABOVE the advisory learnings', () => {
-    const b = buildBrief({ projectName: 'X', global: '', project: '', standards: '- RULE_X', learnings: 'LEARN_Y' })
+    const b = buildBrief({ projectName: 'X', global: '', project: '', standards: '- RULE_X', learnings: lb('LEARN_Y') })
     expect(b.indexOf('RULE_X')).toBeLessThan(b.indexOf('LEARN_Y'))
+  })
+
+  it('renders an honest elision marker with the unabridged path when the governor cut bullets', () => {
+    const b = buildBrief({ projectName: 'X', global: '', project: '', learnings: lb('KEPT', { elided: 7 }) })
+    expect(b).toContain('KEPT')
+    expect(b).toContain('7 older learnings elided for size')
+    expect(b).toContain('/proj/.vibechemy/learnings')
+  })
+
+  it('renders the elision marker even when EVERYTHING was elided', () => {
+    const b = buildBrief({ projectName: 'X', global: '', project: '', learnings: lb('', { elided: 3 }) })
+    expect(b).toContain('Shared learnings')
+    expect(b).toContain('3 older learnings elided for size')
+  })
+
+  it('renders the self-serve scope menu with descriptions and absolute paths', () => {
+    const b = buildBrief({
+      projectName: 'X',
+      global: '',
+      project: '',
+      learnings: lb('BODY', {
+        menu: [
+          { slug: 'core', description: 'cross-cutting doctrine', path: '/abs/learnings/core.md' },
+          { slug: 'terminal', description: null, path: '/abs/learnings/terminal.md' }
+        ]
+      })
+    })
+    expect(b).toContain('read a scope file ONLY if your task touches it')
+    expect(b).toContain('**core** — cross-cutting doctrine — `/abs/learnings/core.md`')
+    expect(b).toContain('**terminal** — `/abs/learnings/terminal.md`')
+  })
+
+  it('omits the learnings section and menu entirely when there are no scopes', () => {
+    const b = buildBrief({ projectName: 'X', global: '', project: '', learnings: lb('') })
+    expect(b).not.toContain('Shared learnings')
+    expect(b).not.toContain('scope file')
   })
 })

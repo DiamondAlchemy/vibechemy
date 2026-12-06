@@ -1,0 +1,6 @@
+› 1. Set up security
+
+› PROBE CODEX BRIEF line one of three. Do nothing, just wait.
+  ITEM 001: second line of the probe text.
+  ITEM 002: third line of the probe text.
+  GPT-6.1-Sol low · /some/path

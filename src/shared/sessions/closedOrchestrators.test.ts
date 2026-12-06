@@ -69,7 +69,7 @@ describe('selectClosedOrchestrators', () => {
     expect(out).toEqual([])
   })
 
-  it('treats a live personal agent as the same slot as its closed row', () => {
+  it('treats a live canonical personal agent as the same slot as a closed row', () => {
     const rows = [
       row({ id: 'dead', presetId: 'personal-agent', cwd: '/repo/a', status: 'exited', lastSeenAt: NOW - 2000 }),
       row({ id: 'live', presetId: 'personal-agent', cwd: '/repo/a', status: 'running', lastSeenAt: NOW - 500 })
@@ -131,4 +131,11 @@ describe('selectClosedOrchestrators', () => {
     const out = selectClosedOrchestrators(rows, { ...base, max: 2 })
     expect(out.map((r) => r.id)).toEqual(['b', 'c'])
   })
+})
+
+it('keeps switched accounts in distinct reopen slots and preserves the original profile slot key', () => {
+  const switched = { presetId: 'orchestrator', accountProfileId: 'p1', cwd: '/repo' }
+  expect(closedOrchestratorKey(switched)).toBe(closedOrchestratorKey({ presetId: 'profile-p1-orch', cwd: '/repo' }))
+  expect(closedOrchestratorKey(switched)).not.toBe(closedOrchestratorKey({ ...switched, accountProfileId: 'p2' }))
+  expect(closedOrchestratorKey(switched)).not.toBe(closedOrchestratorKey({ presetId: 'orchestrator', cwd: '/repo' }))
 })

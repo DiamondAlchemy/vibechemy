@@ -18,6 +18,12 @@ describe('formatBootLine', () => {
       '2026-07-01T23:45:11.123Z exe="/Applications/My Tools/Vibechemy.app/Contents/MacOS/Vibechemy"'
     )
   })
+
+  it('formats a graceful quit event in the boot ledger format', () => {
+    expect(formatBootLine(T, { event: 'quit', reason: 'before-quit', pid: 4242 })).toBe(
+      '2026-07-01T23:45:11.123Z event=quit reason=before-quit pid=4242'
+    )
+  })
 })
 
 describe('createBootLogger', () => {

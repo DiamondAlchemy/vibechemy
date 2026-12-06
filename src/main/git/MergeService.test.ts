@@ -1,17 +1,20 @@
-import { describe, it, expect } from 'vitest'
+import { afterEach, describe, it, expect, vi } from 'vitest'
 import { execFileSync } from 'node:child_process'
 import { mkdtempSync, mkdirSync, writeFileSync, existsSync, lstatSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { openDatabase } from '../db/database'
 import { PresetRegistry } from '../presets/PresetRegistry'
-import { SessionManager } from '../sessions/SessionManager'
+import { SessionManager, type TmuxApi } from '../sessions/SessionManager'
 import { PtyBridge } from '../sessions/PtyBridge'
 import { addWorktree, currentRef, linkNodeModules } from '../sessions/worktree'
 import { MergeService } from './MergeService'
 import type { Preset } from '@shared/types'
 
 const presets: Preset[] = [{ id: 'sleeper', name: 'Sleeper', command: 'sleep', args: ['120'], env: {} }]
+
+// Fixture rows have no live pane. SessionManager still performs the real database teardown.
+const emptyBackend = { hasSession: async () => false } as unknown as TmuxApi
 
 function makeRepo(): string {
   const repo = mkdtempSync(join(tmpdir(), 'mc-ms-repo-'))
@@ -27,7 +30,7 @@ function makeRepo(): string {
 describe('MergeService', () => {
   it('returns ok:false for a non-isolated session', async () => {
     const db = openDatabase(join(mkdtempSync(join(tmpdir(), 'mc-ms-db-')), 'x.sqlite'))
-    const mgr = new SessionManager(db, PresetRegistry.from(presets))
+    const mgr = new SessionManager(db, PresetRegistry.from(presets), emptyBackend)
     db.prepare(
       'INSERT INTO sessions (id,project_id,preset_id,tmux_name,cwd,title,status,created_at,last_seen_at,branch,origin_root) VALUES (?,?,?,?,?,?,?,?,?,?,?)'
     ).run('plain', null, 'shell', 'mc_plain', '/tmp', 'Shell', 'running', 1, 1, null, null)
@@ -45,7 +48,7 @@ describe('MergeService', () => {
 
   it('discard of a NON-isolated worker still kills it and reports ok (no false ghost)', async () => {
     const db = openDatabase(join(mkdtempSync(join(tmpdir(), 'mc-ms-db3-')), 'z.sqlite'))
-    const mgr = new SessionManager(db, PresetRegistry.from(presets))
+    const mgr = new SessionManager(db, PresetRegistry.from(presets), emptyBackend)
     db.prepare(
       'INSERT INTO sessions (id,project_id,preset_id,tmux_name,cwd,title,status,created_at,last_seen_at,branch,origin_root) VALUES (?,?,?,?,?,?,?,?,?,?,?)'
     ).run('plain2', null, 'shell', 'mc_plain2', '/tmp', 'Shell', 'running', 1, 1, null, null)
@@ -65,7 +68,7 @@ describe('MergeService', () => {
 
   it('discard of an unknown session is a no-op ok (already gone)', async () => {
     const db = openDatabase(join(mkdtempSync(join(tmpdir(), 'mc-ms-db4-')), 'q.sqlite'))
-    const mgr = new SessionManager(db, PresetRegistry.from(presets))
+    const mgr = new SessionManager(db, PresetRegistry.from(presets), emptyBackend)
     const ms = new MergeService(mgr, new PtyBridge(() => {}, () => {}))
     expect(await ms.discard('ghost')).toEqual({ ok: true })
     db.close()
@@ -81,7 +84,7 @@ describe('MergeService', () => {
     execFileSync('git', ['-C', wt, 'commit', '-q', '-m', 'fix'])
 
     const db = openDatabase(join(mkdtempSync(join(tmpdir(), 'mc-ms-db2-')), 'y.sqlite'))
-    const mgr = new SessionManager(db, PresetRegistry.from(presets))
+    const mgr = new SessionManager(db, PresetRegistry.from(presets), emptyBackend)
     // Insert a worker row pointing at the worktree (tmux_name is fake — kill() no-ops when absent).
     db.prepare(
       'INSERT INTO sessions (id,project_id,preset_id,tmux_name,cwd,title,status,created_at,last_seen_at,branch,origin_root) VALUES (?,?,?,?,?,?,?,?,?,?,?)'
@@ -127,7 +130,7 @@ describe('MergeService', () => {
     writeFileSync(join(wt, 'fix.txt'), 'the real fix')
 
     const db = openDatabase(join(mkdtempSync(join(tmpdir(), 'mc-ms-db3-')), 'z.sqlite'))
-    const mgr = new SessionManager(db, PresetRegistry.from(presets))
+    const mgr = new SessionManager(db, PresetRegistry.from(presets), emptyBackend)
     db.prepare(
       'INSERT INTO sessions (id,project_id,preset_id,tmux_name,cwd,title,status,created_at,last_seen_at,branch,origin_root) VALUES (?,?,?,?,?,?,?,?,?,?,?)'
     ).run('w2', null, 'sleeper', 'mc_fake_w2', wt, 'Sleeper · vc/nm-1', 'running', 1, 1, 'vc/nm-1', repo)
@@ -153,5 +156,49 @@ describe('MergeService', () => {
 
     db.close()
     rmSync(repo, { recursive: true, force: true })
+  })
+})
+
+describe('discard — revived-dead-worker data-loss guard', () => {
+  afterEach(() => {
+    vi.restoreAllMocks()
+  })
+
+  it.each([
+    { name: 'a session whose cwd IS the project root discards without deleting the root', alternateCase: false },
+    { name: 'discards without removing a differently cased Windows project root', alternateCase: true }
+  ])('$name', async ({ alternateCase }) => {
+    // The record shape a revive-after-prune produces: cwd = the project root, branch still set.
+    // Discarding it ran removeWorktree(root, root); git refused, and the old self-heal fallback
+    // rm -rf'd the project root. The root must survive and the discard must report clean.
+    const repo = makeRepo()
+    let originRoot = repo
+    if (alternateCase) {
+      originRoot = /^[A-Z]:/.test(repo) ? repo.toLowerCase() : repo.toUpperCase()
+      expect(originRoot).not.toBe(repo)
+      if (process.platform !== 'win32') {
+        // Use Windows comparison rules with the real scratch checkout on this host.
+        const worktree = await import('../sessions/worktree')
+        const key = worktree.worktreePathKey
+        vi.spyOn(worktree, 'worktreePathKey').mockImplementation((path) => key(path, 'win32'))
+      }
+    }
+    const db = openDatabase(join(mkdtempSync(join(tmpdir(), 'vc-ms-guard-')), 'g.sqlite'))
+    const mgr = new SessionManager(db, PresetRegistry.from(presets), emptyBackend)
+    db.prepare(
+      'INSERT INTO sessions (id,project_id,preset_id,tmux_name,cwd,title,status,created_at,last_seen_at,branch,origin_root) VALUES (?,?,?,?,?,?,?,?,?,?,?)'
+    ).run('zombie', null, 'sleeper', 'vc_zombie', repo, 'Zombie', 'running', 1, 1, 'vc/stale-branch', originRoot)
+    const ms = new MergeService(
+      mgr,
+      new PtyBridge(
+        () => {},
+        () => {}
+      )
+    )
+    const res = await ms.discard('zombie')
+    expect(existsSync(join(repo, 'a.txt'))).toBe(true)
+    expect(res.ok).toBe(true)
+    rmSync(repo, { recursive: true, force: true })
+    db.close()
   })
 })

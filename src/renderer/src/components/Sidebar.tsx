@@ -1,11 +1,12 @@
+import { folderBasename, shortHome } from '@shared/filePath'
 import React, { useCallback, useEffect, useRef, useState } from 'react'
 import { api } from '../api'
+import { onProjectsChanged } from '../projectsChanged'
 import { OrchestratorDock } from './OrchestratorDock'
 import { useDragAffordanceClear } from '../hooks/useDragAffordanceClear'
 import type { Preset, Project, SessionRecord } from '@shared/types'
 import type { Tombstone } from '../tombstones'
 
-const shortHome = (p: string): string => p.replace(/^\/Users\/[^/]+/, '~')
 const MIN_W = 220
 const MAX_W = 680
 
@@ -19,6 +20,7 @@ export function Sidebar({
   onSelectOrch,
   onCloseOrch,
   onSummon,
+  summonError,
   tombstones = [],
   presetLabel = (pid) => pid,
   onReviveTombstone = () => {},
@@ -36,6 +38,7 @@ export function Sidebar({
   onSelectOrch: (id: string) => void
   onCloseOrch: (s: SessionRecord) => void
   onSummon: (presetId: string) => void
+  summonError: string | null
   tombstones?: Tombstone[] // unexpectedly-exited leads (dock tombstone tabs)
   presetLabel?: (presetId: string) => string
   onReviveTombstone?: (id: string) => void
@@ -70,6 +73,7 @@ export function Sidebar({
     api.listProjects().then(setProjects)
   }
   useEffect(reload, [])
+  useEffect(() => onProjectsChanged(reload), [])
 
   useEffect(() => {
     if (!dragging) return
@@ -98,7 +102,7 @@ export function Sidebar({
     const picked = await api.pickFolder()
     if (picked) {
       setPath(picked)
-      if (!name.trim()) setName(picked.split('/').filter(Boolean).pop() ?? '')
+      if (!name.trim()) setName(folderBasename(picked))
     }
   }
 
@@ -126,7 +130,7 @@ export function Sidebar({
     for (const f of files) {
       const p = api.pathForFile(f)
       if (!p) continue
-      const fname = p.split('/').filter(Boolean).pop() ?? 'project'
+      const fname = folderBasename(p) || 'project'
       try {
         const proj = await api.createProject(fname, p)
         lastId = proj.id
@@ -339,6 +343,7 @@ export function Sidebar({
         onSelectOrch={onSelectOrch}
         onCloseOrch={onCloseOrch}
         onSummon={onSummon}
+        summonError={summonError}
         tombstones={tombstones}
         presetLabel={presetLabel}
         onReviveTombstone={onReviveTombstone}

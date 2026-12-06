@@ -17,7 +17,7 @@ permissions:
 
 jobs:
   mac-arm64:
-    runs-on: macos-14
+    runs-on: macos-15
     env:
       # No signing cert in CI — skip discovery so electron-builder ad-hoc signs instead of failing.
       CSC_IDENTITY_AUTO_DISCOVERY: 'false'
@@ -51,3 +51,61 @@ jobs:
 
       - name: List built artifacts
         run: ls -la /tmp/vibechemy-dist
+
+  # Not yet run on GitHub Actions: verify on the first tagged Windows release.
+  # Runs after mac-arm64 so the macOS job is the single creator of the draft release.
+  # Builds the unsigned per-user NSIS setup (no update feed; electron-builder.yml sets
+  # win.publish: null) and uploads it only if the tag's release already exists as a draft.
+  windows-x64:
+    needs: mac-arm64
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Verify tag matches package.json version
+        shell: bash
+        run: |
+          PKG_VERSION=$(node -p "require('./package.json').version")
+          TAG_VERSION="${GITHUB_REF_NAME#v}"
+          if [ "$PKG_VERSION" != "$TAG_VERSION" ]; then
+            echo "Tag $GITHUB_REF_NAME does not match package.json version $PKG_VERSION" >&2
+            exit 1
+          fi
+
+      - name: Build Windows installer
+        run: npm run build:installer:win
+
+      - name: Upload installer to draft release
+        shell: bash
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          TAG="${GITHUB_REF_NAME}"
+          PKG_VERSION=$(node -p "require('./package.json').version")
+          SETUP="dist/vibechemy-${PKG_VERSION}-setup.exe"
+          if [ ! -f "$SETUP" ]; then
+            echo "Expected installer artifact not found: $SETUP" >&2
+            exit 1
+          fi
+          if ! RELEASE_JSON=$(gh release view "$TAG" --json isDraft); then
+            echo "Draft release for tag $TAG does not exist; mac-arm64 must create the draft before windows-x64 uploads." >&2
+            exit 1
+          fi
+          IS_DRAFT=$(printf '%s' "$RELEASE_JSON" | node -e "const d = JSON.parse(require('node:fs').readFileSync(0, 'utf8')); process.stdout.write(String(d.isDraft === true));")
+          if [ "$IS_DRAFT" != "true" ]; then
+            echo "Refusing to upload to release $TAG because it is not a draft (isDraft=$IS_DRAFT)." >&2
+            exit 1
+          fi
+          gh release upload "$TAG" "$SETUP" --clobber
+
+      - name: List built artifacts
+        shell: bash
+        run: ls -la dist

@@ -4,6 +4,7 @@ import type { UsageRemaining } from '@shared/types'
 /** Injected I/O so every adapter is testable behind fakes — no real network, process, or Keychain
  *  in unit tests. */
 export interface UsageDeps {
+  platform: NodeJS.Platform
   fetch: typeof fetch
   spawn: typeof nodeSpawn
   execFile: typeof nodeExecFile
@@ -15,7 +16,7 @@ export interface UsageDeps {
   readKimiAuth: () => { accessToken: string; expiresAt: number | null } | null
   /** Resolved `kimi` CLI command for the refresh spawn — an absolute path when installed in a
    *  known location, else the bare name (the packaged GUI app's PATH lacks /opt/homebrew/bin). */
-  kimiBin: () => string
+  kimiBin: () => string | Promise<string>
   /** Read a settings value — used by Keychain-reading adapters (Claude, Antigravity) to check
    *  their explicit opt-in gate before touching a credential store. */
   getSetting: (key: string) => string | null

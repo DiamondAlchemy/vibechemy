@@ -1,10 +1,33 @@
 import { describe, it, expect } from 'vitest'
-import { mkdtempSync } from 'node:fs'
+import { mkdtempSync, mkdirSync, symlinkSync, existsSync } from 'node:fs'
+import { join } from 'node:path'
 import { tmpdir } from 'node:os'
-import { presetsFromProfiles } from './profilePresets'
+import { presetsFromProfiles, profileCredsDir } from './profilePresets'
 
 const base = mkdtempSync(`${tmpdir()}/mc-prof-`)
 const opts = { mcpConfigPath: '/tmp/mcp.json', baseDir: base }
+
+describe('profile credential path authority', () => {
+  it.each(['../escaped', 'nested/path', '', '..', 'a\\b'])('refuses raw profile id %j before writing', (id) => {
+    const root = mkdtempSync(`${tmpdir()}/mc-profile-id-`)
+    expect(() => profileCredsDir(root, id)).toThrow(/profile id/)
+    expect(existsSync(join(root, 'profiles'))).toBe(false)
+    expect(existsSync(join(root, 'escaped'))).toBe(false)
+  })
+
+  it.each(['profiles', 'profile'])('refuses a symlinked %s credential directory', (kind) => {
+    const root = mkdtempSync(`${tmpdir()}/mc-profile-link-`)
+    const outside = join(root, 'outside')
+    mkdirSync(outside)
+    if (kind === 'profiles') symlinkSync(outside, join(root, 'profiles'))
+    else {
+      mkdirSync(join(root, 'profiles'))
+      symlinkSync(outside, join(root, 'profiles', 'p1'))
+    }
+    expect(() => profileCredsDir(root, 'p1')).toThrow(/symlink/)
+    expect(existsSync(join(outside, 'p1'))).toBe(false)
+  })
+})
 
 describe('presetsFromProfiles', () => {
   it('orchestrator-only profile → one orch preset with isolated CLAUDE creds env', () => {
@@ -15,10 +38,11 @@ describe('presetsFromProfiles', () => {
     expect(orch.name).toBe('Work Claude')
     expect(orch.isOrchestrator).toBe(true)
     expect(orch.args).toContain('--mcp-config')
-    // Creds-only: securestorage is isolated to the profile; CLAUDE_CONFIG_DIR (projects) is NOT set
-    // so it stays default/shared — that's what makes a session resumable across subs.
-    expect(orch.env.CLAUDE_SECURESTORAGE_CONFIG_DIR).toContain('profiles/p1')
-    expect(orch.env.CLAUDE_CONFIG_DIR).toBeUndefined()
+    // Both identity config and secure storage are isolated; shared links are prepared lazily.
+    expect(orch.env.CLAUDE_SECURESTORAGE_CONFIG_DIR).toContain(join('profiles', 'p1'))
+    expect(orch.env.CLAUDE_CONFIG_DIR).toBe(join(base, 'profiles/p1/config'))
+    expect(orch.claudeProfileId).toBe('p1')
+    expect(existsSync(orch.env.CLAUDE_CONFIG_DIR)).toBe(false)
   })
   it('role "both" → orch + worker sharing the same isolated creds dir', () => {
     const ps = presetsFromProfiles([{ id: 'p2', agentId: 'claude', label: 'Work 2', role: 'both' }], opts)
@@ -43,10 +67,10 @@ describe('presetsFromProfiles', () => {
     expect(ps.find((p) => p.id === 'profile-p5-orch')!.args.slice(0, 2)).toEqual(['--model', 'claude-successor-6'])
     expect(ps.find((p) => p.id === 'profile-p5')!.args).toEqual(['--model', 'sonnet'])
   })
-  it('a legacy stored per-profile model is IGNORED — role decides (lead=Fable / worker=Opus)', () => {
-    // Simulates an orphaned stored model: it must NOT force Fable on the worker.
+  it('a legacy stored per-profile model is IGNORED — role decides (Personal=Fable lead / Opus worker)', () => {
+    // A legacy account-level model must not override the configured worker model.
     const ps = presetsFromProfiles(
-      [{ id: 'p3', agentId: 'claude', label: 'Test Account', role: 'both', model: 'claude-fable-5' } as never],
+      [{ id: 'p3', agentId: 'claude', label: 'Personal', role: 'both', model: 'claude-fable-5' } as never],
       opts
     )
     expect(ps.find((p) => p.id === 'profile-p3-orch')!.args.slice(0, 2)).toEqual(['--model', 'claude-fable-5']) // lead default

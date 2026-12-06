@@ -1,5 +1,5 @@
-import { afterEach, describe, expect, it } from 'vitest'
-import { mkdtempSync, rmSync } from 'node:fs'
+import { afterEach, describe, expect, it, vi } from 'vitest'
+import { mkdirSync, mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import type { Preset } from '@shared/types'
@@ -83,11 +83,12 @@ afterEach(async () => {
 })
 
 describe('ControlPlane core', () => {
-  it('maps workers and reports isolation from the persisted branch', () => {
-    const { db, cp } = fixture()
+  it('maps workers and reports isolation from the persisted branch', async () => {
+    const { db, cp, sessions } = fixture()
+    vi.spyOn(sessions, 'liveListWithInputState').mockImplementation(async () => sessions.list().map((row) => ({ ...row, input: null })))
     db.prepare(INSERT).run('a', null, 'codex', 'mc_a', '/tmp', 'Codex', 'running', 1, 1, null, null)
     db.prepare(INSERT).run('b', null, 'sleeper', 'mc_b', '/tmp/wt', 'Sleeper', 'running', 1, 1, 'vc/x', '/tmp')
-    expect(cp.listWorkers()).toEqual(
+    expect(await cp.listWorkers()).toEqual(
       expect.arrayContaining([
         expect.objectContaining({ workerId: 'a', isolated: false, branch: null }),
         expect.objectContaining({ workerId: 'b', isolated: true, branch: 'vc/x' })
@@ -96,7 +97,8 @@ describe('ControlPlane core', () => {
     db.close()
   })
 
-  it('spawns a real session, notifies the renderer, and lists the worker', async () => {
+  // Needs a scratch tmux server.
+  it.skipIf(process.platform === 'win32')('spawns a real session, notifies the renderer, and lists the worker', async () => {
     const root = temp('mc-cp-spawn-')
     const db = openDatabase(join(root, 'spawn.sqlite'))
     const sessions = new SessionManager(db, PresetRegistry.from(presets))
@@ -118,7 +120,7 @@ describe('ControlPlane core', () => {
     const info = await cp.spawnWorker({ presetId: 'sleeper', cwd: tmpdir() })
     spawnedTmux = info.tmuxName
     expect(changed).toBe(1)
-    expect(cp.listWorkers()).toEqual(expect.arrayContaining([expect.objectContaining({ workerId: info.workerId })]))
+    expect(await cp.listWorkers()).toEqual(expect.arrayContaining([expect.objectContaining({ workerId: info.workerId })]))
     db.close()
   })
 
@@ -138,7 +140,10 @@ describe('ControlPlane core', () => {
     const project = projects.createProject('Project One', projectRoot)
     expect(cp.listProjects()).toContainEqual({ id: project.id, name: 'Project One', rootPath: projectRoot })
     expect(cp.noteLearning(project.id, 'Use the retained seam.').ok).toBe(true)
+    mkdirSync(join(projectRoot, '.vibechemy', 'learnings'), { recursive: true })
+    expect(cp.noteLearning(project.id, 'Keep scoped notes visible.').ok).toBe(true)
     const memory = cp.getMemory(project.id)
+    expect(memory.learnings).toContain('Keep scoped notes visible.')
     expect(memory.ok).toBe(true)
     expect(memory.learnings).toContain('Use the retained seam.')
     db.close()
@@ -195,9 +200,100 @@ describe('ControlPlane core', () => {
     cp.installSettingsWriter((key, value) => settings!.set(key, value))
     const result = cp.configureAgents({ action: 'add_custom_agent', label: 'Local Agent', command: 'local-agent' })
     expect(result.ok).toBe(true)
+    if (!result.ok) throw new Error(result.message)
     expect(result.config.customAgents).toEqual(
-      expect.arrayContaining([expect.objectContaining({ label: 'Local Agent', command: 'local-agent' })])
+      expect.arrayContaining([expect.objectContaining({ label: 'Local Agent', command: '<hidden>' })])
     )
+    db.close()
+  })
+
+  it.each(['exited', 'failed'])(
+    'refuses a late set_task for a %s worker without emitting a review event',
+    async (status) => {
+      const { db, sessions, cp } = fixture()
+      db.prepare(INSERT).run('closed', null, 'codex', 'mc_closed', '/tmp', 'Codex', status, 1, 1, null, null)
+      db.prepare('UPDATE sessions SET task_state=? WHERE id=?').run('done', 'closed')
+      sessions.setMeta('closed', { taskState: 'working' })
+      expect(sessions.get('closed')?.taskState).toBe('done')
+      expect(cp.setTask('closed', { task: 'Late delegated update', state: 'needs_review' }).ok).toBe(false)
+      expect(sessions.get('closed')?.taskState).toBe('done')
+      expect((await cp.awaitEvent({ timeoutMs: 0 })).events).toEqual([])
+      db.close()
+    }
+  )
+
+  it('records worker_state only for needs_review/done from setTask', async () => {
+    const db = openDatabase(':memory:')
+    const sessions = new SessionManager(db, PresetRegistry.from(presets))
+    const merge = new MergeService(
+      sessions,
+      new PtyBridge(
+        () => {},
+        () => {}
+      )
+    )
+    const cp = new ControlPlane(sessions, merge, new ProjectStore(db), () => {})
+    db.prepare(INSERT).run('w1', null, 'codex', 'mc_w1', '/tmp', 'Codex', 'running', 1, 1, 'vc/x', '/repo')
+
+    cp.setTask('w1', { state: 'working' }) // not notable -> no event
+    cp.setTask('w1', { state: 'needs_review' })
+    const r = await cp.awaitEvent({ timeoutMs: 0 })
+    expect(r.events).toHaveLength(1)
+    expect(r.events[0]).toMatchObject({ kind: 'worker_state', workerId: 'w1', state: 'needs_review', branch: 'vc/x' })
+    // 'done' is the other notable state — it records too.
+    cp.setTask('w1', { state: 'blocked' }) // not notable -> no event
+    cp.setTask('w1', { state: 'done' })
+    const r2 = await cp.awaitEvent({ sinceSeq: r.seq, timeoutMs: 0 })
+    expect(r2.events).toHaveLength(1)
+    expect(r2.events[0]).toMatchObject({ kind: 'worker_state', workerId: 'w1', state: 'done' })
+    db.close()
+  })
+
+  it('records worker_added on spawnWorker and worker_removed on merge/discard', async () => {
+    const db = openDatabase(':memory:')
+    const realSessions = new SessionManager(db, PresetRegistry.from(presets))
+    db.prepare(INSERT).run('w1', null, 'codex', 'mc_w1', '/tmp', 'Codex', 'running', 1, 1, null, null)
+    // Fake the spawn/merge surfaces so no real tmux/git runs.
+    const fakeSessions = {
+      sendOpeningPrompt: async () => ({ delivery: 'submitted' as const }),
+      resolvePreset: (id: string) => presets.find((p) => p.id === id) ?? presets[0],
+      spawn: async () => ({ id: 'w-new', branch: null, cwd: '/tmp', tmuxName: 'mc_new' }),
+      get: (id: string) => realSessions.get(id)
+    } as unknown as SessionManager
+    const fakeMerge = {
+      merge: async () => ({ ok: true, message: 'merged' }),
+      discard: async () => ({ ok: true })
+    } as unknown as MergeService
+    const cp = new ControlPlane(fakeSessions, fakeMerge, new ProjectStore(db), () => {})
+
+    await cp.spawnWorker({ presetId: 'sleeper', cwd: tmpdir(), projectId: null })
+    await cp.mergeWorker('w1')
+    await cp.discardWorker('w1')
+    const r = await cp.awaitEvent({ timeoutMs: 0 })
+    expect(r.events).toContainEqual(expect.objectContaining({ kind: 'worker_added', workerId: 'w-new' }))
+    expect(r.events).toContainEqual(
+      expect.objectContaining({ kind: 'worker_removed', workerId: 'w1', preset: 'codex' })
+    )
+    expect(r.events.filter((event) => event.kind === 'worker_removed')).toHaveLength(2)
+    db.close()
+  })
+
+  it('does NOT record worker_removed when a merge fails (r.ok === false)', async () => {
+    const db = openDatabase(':memory:')
+    const realSessions = new SessionManager(db, PresetRegistry.from(presets))
+    db.prepare(INSERT).run('w1', null, 'codex', 'mc_w1', '/tmp', 'Codex', 'running', 1, 1, null, null)
+    const fakeSessions = {
+      get: (id: string) => realSessions.get(id)
+    } as unknown as SessionManager
+    const fakeMerge = {
+      merge: async () => ({ ok: false, message: 'conflict' })
+    } as unknown as MergeService
+    const cp = new ControlPlane(fakeSessions, fakeMerge, new ProjectStore(db), () => {})
+
+    const res = await cp.mergeWorker('w1')
+    expect(res.ok).toBe(false)
+    const r = await cp.awaitEvent({ timeoutMs: 0 })
+    expect(r.events).toEqual([]) // a failed merge tears nothing down -> no event
     db.close()
   })
 

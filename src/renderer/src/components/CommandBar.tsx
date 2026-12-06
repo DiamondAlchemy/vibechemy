@@ -1,11 +1,18 @@
-import React, { useEffect, useState } from 'react'
+import React, { useState } from 'react'
 import { groupOrchestratorFamilies } from '@shared/agents/families'
 import type { Preset } from '@shared/types'
 import { api } from '../api'
 
-export function CommandBar({ projectId, onRan }: { projectId: string | null; onRan: () => void }): React.JSX.Element {
+export function CommandBar({
+  projectId,
+  presets,
+  onRan
+}: {
+  projectId: string | null
+  presets: Preset[]
+  onRan: () => void
+}): React.JSX.Element {
   const [value, setValue] = useState('')
-  const [presets, setPresets] = useState<Preset[]>([])
   const [openFamily, setOpenFamily] = useState<string | null>(null) // one expanded family chip at a time
   const [agentsOpen, setAgentsOpen] = useState(false) // the Agents bubble: all agent chips collapse behind it
   const [isolate, setIsolate] = useState(!!projectId)
@@ -16,10 +23,6 @@ export function CommandBar({ projectId, onRan }: { projectId: string | null; onR
     setLastProject(projectId)
     setIsolate(!!projectId)
   }
-
-  useEffect(() => {
-    void api.listPresets().then(setPresets)
-  }, [])
 
   const spawn = async (presetId: string): Promise<void> => {
     try {

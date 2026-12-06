@@ -6,6 +6,8 @@ export default defineConfig({
   test: {
     environment: 'node',
     include: ['src/**/*.test.ts', 'launcher/**/*.test.mjs'],
+    setupFiles: ['src/testSetup.ts'],
+    globalSetup: ['src/testGlobalSetup.ts'],
     pool: 'forks' // native modules (better-sqlite3, node-pty) are happier in forked processes
   }
 })

@@ -77,4 +77,28 @@ describe('SettledResizeCoordinator', () => {
     expect(onError).toHaveBeenCalledOnce()
     expect(transact).toHaveBeenCalledTimes(2)
   })
+
+  it('clear() during a transaction drops the queued size, and a later request still runs', async () => {
+    const first = deferred()
+    const calls: TerminalGridSize[] = []
+    const coordinator = new SettledResizeCoordinator(async (size) => {
+      calls.push(size)
+      if (calls.length === 1) await first.promise
+    })
+    coordinator.request({ cols: 80, rows: 24 })
+    coordinator.request({ cols: 90, rows: 30 }) // queued while the first is in flight
+    // The first transaction fails and the pane halts: nothing queued may spawn another viewer.
+    coordinator.clear()
+    first.resolve()
+    await tick()
+    await tick()
+    expect(calls).toEqual([{ cols: 80, rows: 24 }])
+    // Re-armed (Retry): the same size is not deduped away.
+    coordinator.request({ cols: 90, rows: 30 })
+    await tick()
+    expect(calls).toEqual([
+      { cols: 80, rows: 24 },
+      { cols: 90, rows: 30 }
+    ])
+  })
 })

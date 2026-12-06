@@ -1,5 +1,4 @@
-import { mkdirSync } from 'node:fs'
-import { join } from 'node:path'
+import { profileLaunchEnv } from './claudeProfileConfig'
 import type { Preset } from '@shared/types'
 import { type AgentProfile, profilePresetIds } from '@shared/agents/profiles'
 import { MODEL_DEFAULTS, modelSettingKey } from '@shared/agents/models'
@@ -8,19 +7,8 @@ const DEFAULT_CLAUDE_LEAD_MODEL = MODEL_DEFAULTS[modelSettingKey('claude', 'lead
 const DEFAULT_CLAUDE_WORKER_MODEL = MODEL_DEFAULTS[modelSettingKey('claude', 'worker')]
 import { ORCHESTRATOR_BRIEFING } from '../orchestrator/setup'
 
-/**
- * The isolated CREDENTIAL dir for a profile. For Claude only CLAUDE_SECURESTORAGE_CONFIG_DIR points
- * here — the token (billing account) is isolated, but CLAUDE_CONFIG_DIR is left DEFAULT so the
- * projects/sessions dir (~/.claude/projects) is SHARED across accounts. That is deliberate: one
- * Vibechemy workspace, different billing subs. It also enables sub failover — a conversation
- * started on sub A lives in the shared projects dir, so `claude --continue`/`--resume` under sub B's
- * creds picks it up with full context (no re-ingest). Created on demand (idempotent).
- */
-export function profileCredsDir(baseDir: string, id: string): string {
-  const dir = join(baseDir, 'profiles', id)
-  mkdirSync(dir, { recursive: true })
-  return dir
-}
+// Retain the credential path export for existing callers. Config migration is lazy at spawn.
+export { profileCredsDir } from './claudeProfileConfig'
 
 const CLAUDE_COLOR = '#d97757'
 
@@ -28,8 +16,8 @@ const CLAUDE_COLOR = '#d97757'
  * Materialize the account-profile roster into presets. v1 handles agentId 'claude': each profile
  * becomes an orchestrator lead (product MCP via the shared --mcp-config; isolated creds via
  * CLAUDE_CONFIG_DIR + CLAUDE_SECURESTORAGE_CONFIG_DIR), and role 'both' also yields a spawnable
- * worker on that same account. Unknown agentIds are skipped (added incrementally). Rewritten on
- * boot + live on the settingsSet for `agent.profiles`.
+ * worker on that same account. Unknown agentIds are skipped (added in later verticals — see the
+ * plan doc). Rewritten on boot + live on the settingsSet for `agent.profiles`.
  */
 export function presetsFromProfiles(
   profiles: AgentProfile[],
@@ -38,15 +26,10 @@ export function presetsFromProfiles(
   const out: Preset[] = []
   for (const p of profiles) {
     if (p.agentId !== 'claude') continue // v1: Claude only
-    const dir = profileCredsDir(opts.baseDir, p.id)
-    // Creds-only isolation: swap ONLY the credential store; share the projects/sessions dir so a
-    // conversation is resumable across subs (failover) and the workspace stays unified.
-    const env = { CLAUDE_SECURESTORAGE_CONFIG_DIR: dir }
+    const env = profileLaunchEnv(opts.baseDir, p.id)
     const ids = profilePresetIds(p)
-    // ROLE DECIDES THE MODEL: an account summoned as a lead uses
-    // the LEAD model (Fable), spawned as a worker the WORKER model (Opus) — every account, no
-    // exceptions and no per-account pin. The mapping is SETTINGS (claude lead/worker) so a renamed
-    // model is a UI edit, never code. (A worker's model is then changeable per-spawn or via /model.)
+    // The account’s role selects the configured lead or worker model. Users can change those
+    // defaults in Settings and override a worker’s model per spawn or with /model.
     const orchModel = opts.leadModel ?? DEFAULT_CLAUDE_LEAD_MODEL
     const workerModel = opts.workerModel ?? DEFAULT_CLAUDE_WORKER_MODEL
     out.push({
@@ -55,6 +38,7 @@ export function presetsFromProfiles(
       command: 'claude',
       args: ['--model', orchModel, '--mcp-config', opts.mcpConfigPath, '--append-system-prompt', ORCHESTRATOR_BRIEFING],
       env,
+      claudeProfileId: p.id,
       isSeed: true,
       isOrchestrator: true,
       color: CLAUDE_COLOR
@@ -66,6 +50,7 @@ export function presetsFromProfiles(
         command: 'claude',
         args: ['--model', workerModel],
         env,
+        claudeProfileId: p.id,
         isSeed: true,
         color: CLAUDE_COLOR
       })

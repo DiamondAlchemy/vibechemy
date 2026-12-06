@@ -24,6 +24,7 @@ function readAgToken(execFile: UsageDeps['execFile']): Promise<AgToken | null> {
     execFile(
       'security',
       ['find-generic-password', '-s', KEYCHAIN_SERVICE, '-a', KEYCHAIN_ACCOUNT, '-w'],
+      { windowsHide: true },
       (err, stdout) => {
         if (err) return resolve(null)
         try {

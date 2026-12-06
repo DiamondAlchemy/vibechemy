@@ -5,7 +5,7 @@ function canonicalPresetId(id: string): string {
   return LEGACY_PERSONAL_AGENT_IDS.some((candidate) => candidate === id) ? PERSONAL_AGENT_PRESET_ID : id
 }
 
-function shellQuote(s: string): string {
+export function shellQuote(s: string): string {
   if (s.length > 0 && /^[A-Za-z0-9_/.:=@%+,-]+$/.test(s)) return s
   return `'` + s.replace(/'/g, `'\\''`) + `'`
 }

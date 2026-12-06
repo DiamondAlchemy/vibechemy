@@ -1,21 +1,23 @@
 import React, { useEffect, useState } from 'react'
+import { createPinSaveQueue, loadPin, pinToWrite, type PinSaveQueue } from '../pinSaveQueue'
 import { api } from '../api'
 import { normalizePin, PIN_MAX_LENGTH, pinSettingKey } from '@shared/pin'
 
+// A workspace can be reopened while its previous pin is still broadcasting.
+const pendingPins = new Map<string, PinSaveQueue>()
+
 export function PinLine({ projectId }: { projectId: string }): React.JSX.Element {
-  const [value, setValue] = useState('')
-  const [saved, setSaved] = useState('')
+  const [draft, setDraft] = useState<string | null>(null)
+  const [saved, setSaved] = useState<string | null>(null)
   const [state, setState] = useState<'idle' | 'saving' | 'error'>('idle')
 
   useEffect(() => {
     let current = true
-    void api
-      .getSetting(pinSettingKey(projectId))
+    void loadPin(pendingPins.get(projectId)?.pending, () => api.getSetting(pinSettingKey(projectId)))
       .then((stored) => {
         if (!current) return
-        const pin = normalizePin(stored)
-        setValue(pin)
-        setSaved(pin)
+        setDraft(null)
+        setSaved(normalizePin(stored))
       })
       .catch(() => {
         if (current) setState('error')
@@ -26,17 +28,31 @@ export function PinLine({ projectId }: { projectId: string }): React.JSX.Element
   }, [projectId])
 
   const save = (): void => {
-    const next = normalizePin(value)
-    setValue(next)
-    if (next === saved || state === 'saving') return
-    setState('saving')
-    void api
-      .setSetting(pinSettingKey(projectId), next)
-      .then(() => {
-        setSaved(next)
-        setState('idle')
+    const normalized = draft === null ? null : normalizePin(draft)
+    setDraft(normalized === saved ? null : normalized)
+    let queue = pendingPins.get(projectId)
+    const next = pinToWrite(saved, normalized, Boolean(queue?.pending))
+    if (next === null) return
+    if (!queue) {
+      queue = createPinSaveQueue(async (pin) => {
+        await api.setSetting(pinSettingKey(projectId), pin)
       })
-      .catch(() => setState('error'))
+      pendingPins.set(projectId, queue)
+    }
+    setState('saving')
+    void queue
+      .save(next)
+      .then(
+        (pin) => {
+          setSaved(pin)
+          setDraft((current) => (current === pin ? null : current))
+          setState('idle')
+        },
+        () => setState('error')
+      )
+      .finally(() => {
+        if (!queue.pending && pendingPins.get(projectId) === queue) pendingPins.delete(projectId)
+      })
   }
 
   return (
@@ -46,17 +62,17 @@ export function PinLine({ projectId }: { projectId: string }): React.JSX.Element
         aria-label="Pinned fleet instruction"
         maxLength={PIN_MAX_LENGTH}
         placeholder="Set one line for the fleet…"
-        value={value}
+        value={draft ?? saved ?? ''}
         onChange={(event) => {
-          setValue(event.target.value)
-          if (state === 'error') setState('idle')
+          setDraft(event.target.value)
+          if (saved !== null && state === 'error') setState('idle')
         }}
         onBlur={save}
         onKeyDown={(event) => {
           if (event.key === 'Enter') event.currentTarget.blur()
           if (event.key === 'Escape') {
-            setValue(saved)
-            setState('idle')
+            setDraft(null)
+            if (saved !== null && !pendingPins.get(projectId)?.pending) setState('idle')
           }
         }}
       />

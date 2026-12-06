@@ -1,10 +1,14 @@
 import type { Preset } from '@shared/types'
 
+export function shellCommand(platform = process.platform, env: NodeJS.ProcessEnv = process.env): string {
+  return platform === 'win32' ? 'powershell.exe' : env.SHELL || 'zsh'
+}
+
 export const SEED_PRESETS: Preset[] = [
   {
     id: 'shell',
     name: 'Shell',
-    command: process.env.SHELL || 'zsh',
+    command: shellCommand(),
     args: [],
     env: {},
     isSeed: true,
@@ -41,7 +45,7 @@ export const SEED_PRESETS: Preset[] = [
     id: 'opencode-glm',
     name: 'OpenCode · GLM',
     command: 'opencode',
-    args: ['-m', 'zai-coding-plan/glm-5.2'],
+    args: ['-m', 'zai-coding-plan/glm-5.3'],
     env: {},
     isSeed: true,
     color: '#7c5cff'

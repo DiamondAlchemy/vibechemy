@@ -14,6 +14,8 @@ import { ActivityLog } from '../activity/ActivityLog'
 
 const presets: Preset[] = [{ id: 'sleeper', name: 'Sleeper', command: 'sleep', args: ['120'], env: {} }]
 
+tmuxApi.setTmuxSocket(`vibechemy-test-session-manager-${process.pid}`)
+
 let spawnedTmuxName: string | null = null
 afterEach(async () => {
   if (spawnedTmuxName && (await hasSession(spawnedTmuxName))) await killSession(spawnedTmuxName)
@@ -22,7 +24,7 @@ afterEach(async () => {
 
 describe('pathSafe', () => {
   it('sanitizes to worktree/branch-safe chars', () => {
-    expect(pathSafe('Example Project')).toBe('Example_Project')
+    expect(pathSafe('Sample App')).toBe('Sample_App')
     expect(pathSafe('claude-opus')).toBe('claude-opus')
   })
   it('never emits a relative-path token (traversal guard)', () => {
@@ -33,13 +35,63 @@ describe('pathSafe', () => {
   })
 })
 
-describe('SessionManager (integration)', () => {
-  it('records the canonical personal-agent preset id when spawned', async () => {
+// Needs a scratch tmux server.
+describe.skipIf(process.platform === 'win32')('SessionManager (integration)', { timeout: 20_000 }, () => {
+  it('resolves sandbox as explicit spawn > preset default > role default', async () => {
+    const db = openDatabase(':memory:')
+    const registry = PresetRegistry.from([
+      { id: 'worker', name: 'Worker', command: 'sleep', args: ['120'], env: {} },
+      {
+        id: 'preset-default',
+        name: 'Preset default',
+        command: 'sleep',
+        args: ['120'],
+        env: {},
+        sandbox: 'read-only'
+      },
+      {
+        id: 'lead',
+        name: 'Lead',
+        command: 'sleep',
+        args: ['120'],
+        env: {},
+        isOrchestrator: true
+      }
+    ])
+    const mgr = new SessionManager(db, registry)
+
+    const worker = await mgr.spawn('worker', tmpdir(), null)
+    spawnedTmuxName = worker.tmuxName
+    expect(worker.sandbox.requested).toBe('workspace-write')
+    await mgr.kill(worker.id)
+    spawnedTmuxName = null
+
+    const presetDefault = await mgr.spawn('preset-default', tmpdir(), null)
+    spawnedTmuxName = presetDefault.tmuxName
+    expect(presetDefault.sandbox.requested).toBe('read-only')
+    await mgr.kill(presetDefault.id)
+    spawnedTmuxName = null
+
+    const explicit = await mgr.spawn('preset-default', tmpdir(), null, { sandbox: 'full' })
+    spawnedTmuxName = explicit.tmuxName
+    expect(explicit.sandbox.requested).toBe('full')
+    await mgr.kill(explicit.id)
+    spawnedTmuxName = null
+
+    const lead = await mgr.spawn('lead', tmpdir(), null)
+    spawnedTmuxName = lead.tmuxName
+    expect(lead.sandbox.requested).toBe('full')
+    await mgr.kill(lead.id)
+    spawnedTmuxName = null
+    db.close()
+  })
+
+  it('records the resolved canonical preset id when the personal agent is spawned', async () => {
     const db = openDatabase(':memory:')
     const registry = PresetRegistry.from([
       {
         id: PERSONAL_AGENT_PRESET_ID,
-        name: 'Example Agent',
+        name: 'Alfred',
         command: 'sleep',
         args: ['120'],
         env: {},
@@ -164,12 +216,12 @@ describe('SessionManager task/owner/taskState persistence', () => {
       null,
       null,
       'Fix login',
-      'personal-agent',
+      'lead',
       'working'
     )
     const r = sessions.get('a')!
     expect(r.task).toBe('Fix login')
-    expect(r.owner).toBe('personal-agent')
+    expect(r.owner).toBe('lead')
     expect(r.taskState).toBe('working')
   })
 
@@ -187,14 +239,14 @@ describe('SessionManager task/owner/taskState persistence', () => {
       null,
       null,
       'Fix login',
-      'personal-agent',
+      'lead',
       'working'
     )
     sessions.setMeta('a', { taskState: 'needs_review' })
     let r = sessions.get('a')!
     expect(r.taskState).toBe('needs_review')
     expect(r.task).toBe('Fix login') // untouched
-    expect(r.owner).toBe('personal-agent') // untouched
+    expect(r.owner).toBe('lead') // untouched
     sessions.setMeta('a', { task: 'Refactor', taskState: 'working' })
     r = sessions.get('a')!
     expect(r.task).toBe('Refactor')
@@ -208,7 +260,8 @@ describe('SessionManager task/owner/taskState persistence', () => {
   })
 })
 
-describe('deliberate-end tracking', () => {
+// Needs a scratch tmux server.
+describe.skipIf(process.platform === 'win32')('deliberate-end tracking', () => {
   it('kill marks the session as a deliberate end; untouched sessions are not', async () => {
     const dbFile = `${tmpdir()}/mc-test-deliberate-${process.pid}.sqlite`
     const db = openDatabase(dbFile)
@@ -223,8 +276,9 @@ describe('deliberate-end tracking', () => {
   })
 })
 
-describe('revive', () => {
-  it('refuses unknown and still-running sessions', async () => {
+describe('revive', { timeout: 12_000 }, () => {
+  // Needs a scratch tmux server.
+  it.skipIf(process.platform === 'win32')('refuses unknown and still-running sessions', async () => {
     const dbFile = `${tmpdir()}/mc-test-revive1-${process.pid}.sqlite`
     const db = openDatabase(dbFile)
     const mgr = new SessionManager(db, PresetRegistry.from(presets))
@@ -237,15 +291,16 @@ describe('revive', () => {
     db.close()
   })
 
-  it('respawns the same preset in the same cwd, guards to once per run, and skips /resume for non-claude CLIs', async () => {
+  // Needs a scratch tmux server.
+  it.skipIf(process.platform === 'win32')('respawns the same preset in the same cwd, guards to once per run, and skips /resume for non-claude CLIs', async () => {
     const dbFile = `${tmpdir()}/mc-test-revive2-${process.pid}.sqlite`
     const db = openDatabase(dbFile)
     const sent: Array<[string, string]> = []
     const spiedTmux = {
       ...tmuxApi,
-      sendKeys: async (name: string, text: string): Promise<void> => {
+      sendKeys: async (name: string, text: string) => {
         sent.push([name, text])
-        await tmuxApi.sendKeys(name, text)
+        return tmuxApi.sendKeys(name, text)
       }
     }
     const mgr = new SessionManager(db, PresetRegistry.from(presets), spiedTmux)
@@ -266,7 +321,8 @@ describe('revive', () => {
     db.close()
   })
 
-  it('injects /resume for claude presets and suppresses the opening prompt', async () => {
+  // Needs a scratch tmux server.
+  it.skipIf(process.platform === 'win32')('launches the resume picker for claude presets and suppresses the opening prompt', async () => {
     const dbFile = `${tmpdir()}/mc-test-revive3-${process.pid}.sqlite`
     const db = openDatabase(dbFile)
     // A fake `claude` binary: path ends in /claude so isClaudeCli matches, but it's just a sleeper.
@@ -286,9 +342,9 @@ describe('revive', () => {
     const sent: Array<[string, string]> = []
     const spiedTmux = {
       ...tmuxApi,
-      sendKeys: async (name: string, text: string): Promise<void> => {
+      sendKeys: async (name: string, text: string) => {
         sent.push([name, text])
-        await tmuxApi.sendKeys(name, text)
+        return tmuxApi.sendKeys(name, text)
       }
     }
     const mgr = new SessionManager(db, PresetRegistry.from(claudePresets), spiedTmux)
@@ -299,12 +355,13 @@ describe('revive', () => {
     expect(r.ok).toBe(true)
     const revived = mgr.list().find((s) => s.id === r.newId)!
     spawnedTmuxName = revived.tmuxName
-    // the /resume inject is fire-and-forget — poll for it
-    const deadline = Date.now() + 5000
-    while (Date.now() < deadline && !sent.some(([, t]) => t === '/resume')) {
-      await new Promise((res) => setTimeout(res, 100))
-    }
-    expect(sent.some(([name, t]) => name === revived.tmuxName && t === '/resume')).toBe(true)
+    const launch = execFileSync(
+      'tmux',
+      ['-L', tmuxApi.tmuxSocket(), 'display-message', '-p', '-t', revived.tmuxName, '#{pane_start_command}'],
+      { encoding: 'utf8' }
+    )
+    expect(launch).toContain('--resume')
+    expect(launch).not.toContain('--continue')
     expect(sent.some(([, t]) => t === BRIEFING)).toBe(false) // opening prompt suppressed on revive
     await mgr.kill(revived.id)
     spawnedTmuxName = null
@@ -325,13 +382,7 @@ describe('revive', () => {
     }
 
     const db1 = openDatabase(dbFile)
-    const mgr1 = new SessionManager(
-      db1,
-      PresetRegistry.from(leadPresets),
-      tmuxApi,
-      undefined,
-      () => NOW
-    )
+    const mgr1 = new SessionManager(db1, PresetRegistry.from(leadPresets), tmuxApi, undefined, () => NOW)
     insertExitedLead(db1, 'closed-1')
     expect(mgr1.listClosedOrchestrators().map((r) => r.id)).toEqual(['closed-1'])
     expect(mgr1.dismissClosedOrchestrator('closed-1').ok).toBe(true)
@@ -348,4 +399,99 @@ describe('revive', () => {
     db2.close()
     rmSync(dbFile, { force: true })
   })
+})
+
+describe('revive — isolation must not survive a dead worktree', () => {
+  it('refuses to revive an ISOLATED worker whose worktree no longer exists', async () => {
+    // The old behavior re-homed it to fallbackCwd (the project root) while keeping
+    // {branch, originRoot} — so the session record claimed isolation AT the project root, and a
+    // later discard rm -rf'd the root. Refusal is the fix: the worktree is gone, spawn fresh.
+    const dbFile = `${tmpdir()}/mc-test-revive-guard-${process.pid}.sqlite`
+    const db = openDatabase(dbFile)
+    const mgr = new SessionManager(db, PresetRegistry.from(presets))
+    const goneWt = mkdtempSync(`${tmpdir()}/mc-gone-wt-`)
+    rmSync(goneWt, { recursive: true, force: true }) // the worktree was pruned
+    db.prepare(
+      'INSERT INTO sessions (id,project_id,preset_id,tmux_name,cwd,title,status,created_at,last_seen_at,branch,origin_root) VALUES (?,?,?,?,?,?,?,?,?,?,?)'
+    ).run('deadiso', null, 'sleeper', 'mc_deadiso', goneWt, 'Dead', 'exited', 1, 1, 'vc/gone-branch', tmpdir())
+    const r = await mgr.revive('deadiso', tmpdir())
+    expect(r.ok).toBe(false)
+    expect(r.message).toMatch(/worktree/i)
+    // A NON-isolated dead session still revives via fallbackCwd — that path stays legal.
+    db.close()
+  })
+})
+
+// Needs a scratch tmux server.
+describe.skipIf(process.platform === 'win32')('trust dialog on spawn', () => {
+  // A trust dialog counts as stable output. Sending the task before answering the dialog lets its
+  // trailing Enter select the default “No, exit”. Each new isolated worktree can trigger this
+  // prompt.
+  const TRUST_PANE = [
+    'Accessing workspace: /tmp/x',
+    'Quick safety check: Is this a project you created or one you trust?',
+    '❯ No, exit',
+    '  Yes, I trust this folder',
+    'Enter to confirm · Esc to cancel'
+  ].join('\n')
+
+  it('answers the dialog with Down+Enter BEFORE typing the task', async () => {
+    const dbFile = `${tmpdir()}/mc-test-trust-${process.pid}.sqlite`
+    const db = openDatabase(dbFile)
+    const order: string[] = []
+    let showDialog = true
+    const spiedTmux = {
+      ...tmuxApi,
+      capturePane: async () => (showDialog ? TRUST_PANE : 'ready\n❯ '),
+      sendKey: async (_n: string, key: string) => {
+        order.push(`key:${key}`)
+        if (key === 'Enter') showDialog = false // accepting dismisses it, as the real CLI does
+      },
+      sendKeys: async (_n: string, text: string) => {
+        order.push(`text:${text}`)
+        return { delivery: 'enter-sent' as const }
+      }
+    }
+    const mgr = new SessionManager(db, PresetRegistry.from(presets), spiedTmux)
+    mgr.paneStableOverrides = { floorMs: 1, pollMs: 1, maxWaitMs: 30 }
+    const rec = await mgr.spawn('sleeper', tmpdir(), null, { openingPrompt: 'DO THE TASK' })
+    spawnedTmuxName = rec.tmuxName
+    await new Promise((r) => setTimeout(r, 400))
+
+    // The keys must land BEFORE the task, or the task's own Enter answers the dialog.
+    expect(order).toEqual(['key:Down', 'key:Enter', 'text:DO THE TASK'])
+    await mgr.kill(rec.id)
+    spawnedTmuxName = null
+    db.close()
+  })
+
+  it.each(['Claude Code v2.1.252\n❯ ', 'We discussed Yes, I trust this folder or No, exit\n❯ '])(
+    'sends NO keys for a working pane: %s',
+    async (screen) => {
+      const dbFile = `${tmpdir()}/mc-test-trust2-${process.pid}.sqlite`
+      const db = openDatabase(dbFile)
+      const order: string[] = []
+      const spiedTmux = {
+        ...tmuxApi,
+        capturePane: async () => screen,
+        sendKey: async (_n: string, key: string) => {
+          order.push(`key:${key}`)
+        },
+        sendKeys: async (_n: string, text: string) => {
+          order.push(`text:${text}`)
+          return { delivery: 'enter-sent' as const }
+        }
+      }
+      const mgr = new SessionManager(db, PresetRegistry.from(presets), spiedTmux)
+      mgr.paneStableOverrides = { floorMs: 1, pollMs: 1, maxWaitMs: 30 }
+      const rec = await mgr.spawn('sleeper', tmpdir(), null, { openingPrompt: 'DO THE TASK' })
+      spawnedTmuxName = rec.tmuxName
+      await new Promise((r) => setTimeout(r, 400))
+
+      expect(order).toEqual(['text:DO THE TASK']) // no stray keystrokes
+      await mgr.kill(rec.id)
+      spawnedTmuxName = null
+      db.close()
+    }
+  )
 })

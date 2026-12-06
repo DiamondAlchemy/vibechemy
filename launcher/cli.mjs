@@ -18,7 +18,7 @@ import { spawnSync } from 'node:child_process'
 import { pipeline } from 'node:stream/promises'
 import { Transform } from 'node:stream'
 import { Readable } from 'node:stream'
-import { parseMacFeed, pickZipAsset, assetUrl } from './lib.mjs'
+import { parseMacFeed, pickZipAsset, assetUrl, unsupportedPlatformMessage } from './lib.mjs'
 
 const REPO = 'DiamondAlchemy/vibechemy' // pinned — never resolved from user input or redirects
 const APP_ROOT = join(homedir(), '.vibechemy', 'app')
@@ -33,11 +33,17 @@ function fail(msg) {
   process.exit(1)
 }
 
-function printFromSource() {
-  out('Run Vibechemy from source:')
+function printFromSource(platform = process.platform) {
+  out(platform === 'win32' ? 'Run Vibechemy from source (Windows 11 x64):' : 'Run Vibechemy from source:')
   out('  git clone https://github.com/DiamondAlchemy/vibechemy.git')
-  out('  cd vibechemy && npm ci        # 10-20 minutes: native modules compile')
-  out('  npm run dev')
+  if (platform === 'win32') {
+    out('  cd vibechemy')
+    out('  npm.cmd ci')
+    out('  npm.cmd run dev')
+  } else {
+    out('  cd vibechemy && npm ci        # 10-20 minutes: native modules compile')
+    out('  npm run dev')
+  }
   out('Full guide: https://github.com/DiamondAlchemy/vibechemy/blob/main/GETTING-STARTED.md')
 }
 
@@ -86,13 +92,9 @@ async function main() {
     printFromSource()
     return
   }
-  if (process.platform !== 'darwin') {
-    out('Prebuilt Vibechemy releases currently target macOS on Apple Silicon.')
-    printFromSource()
-    process.exit(1)
-  }
-  if (process.arch !== 'arm64') {
-    out('Prebuilt releases are Apple Silicon (arm64) only for now; this Mac reports ' + process.arch + '.')
+  const unsupported = unsupportedPlatformMessage(process.platform, process.arch)
+  if (unsupported) {
+    out(unsupported)
     printFromSource()
     process.exit(1)
   }

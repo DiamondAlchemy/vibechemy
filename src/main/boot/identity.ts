@@ -1,7 +1,7 @@
 /**
  * One resolver decides every per-instance name so the packaged production app
  * and `npm run dev` can run side by side without fighting over the DB, the MCP
- * port, the tmux server, or the orchestrator client configs.
+ * port, the tmux server, or the orchestrator client configs (spec section 1).
  * Pure on purpose: no Electron imports, fully unit-testable.
  */
 export interface InstanceIdentity {
@@ -25,4 +25,11 @@ export function resolveIdentity(packaged: boolean, env: NodeJS.ProcessEnv): Inst
     tmuxSocket: isDev ? 'vibechemy-dev' : 'vibechemy',
     orchestratorDirName: isDev ? 'orchestrator-dev' : 'orchestrator'
   }
+}
+
+/** Every identity this build can run as on one machine: the packaged app and `npm run dev`. Built by the
+ *  resolver above, so a caller that needs all their names (register_project refuses every data folder)
+ *  never retypes them. The env only moves the port, so none is passed. */
+export function allIdentities(): InstanceIdentity[] {
+  return [resolveIdentity(true, {}), resolveIdentity(false, {})]
 }

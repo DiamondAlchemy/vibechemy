@@ -7,6 +7,7 @@ import type { UsageDeps } from './types'
 function svc(over: Partial<UsageDeps> = {}, getSetting: (key: string) => string | null = () => null): UsageService {
   const deps: Partial<UsageDeps> = {
     fetch: vi.fn(async () => ({ ok: true, status: 200, json: async () => ({}) })) as unknown as typeof fetch,
+    platform: 'darwin',
     grokSubToken: async () => 'tok',
     readOpencodeAuth: () => ({}),
     readKimiAuth: () => null,
@@ -15,7 +16,7 @@ function svc(over: Partial<UsageDeps> = {}, getSetting: (key: string) => string 
     spawn: (() => {
       throw new Error('no codex in test')
     }) as unknown as UsageDeps['spawn'],
-    execFile: ((_c: string, _a: string[], cb: (e: Error | null, out: string) => void) =>
+    execFile: ((_c: string, _a: string[], _options: unknown, cb: (e: Error | null, out: string) => void) =>
       // exit 44 = errSecItemNotFound — models "no Keychain item" (not signed in), not a blocked read
       cb(Object.assign(new Error('no keychain item'), { code: 44 }), '')) as unknown as UsageDeps['execFile'],
     readClaudeCredsFile: () => null,
@@ -26,6 +27,34 @@ function svc(over: Partial<UsageDeps> = {}, getSetting: (key: string) => string 
 }
 
 describe('UsageService', () => {
+  it('uses the host platform when the caller supplies no platform', async () => {
+    const execFile = vi.fn()
+    const host = Object.getOwnPropertyDescriptor(process, 'platform')!
+    let service: UsageService
+    try {
+      Object.defineProperty(process, 'platform', { ...host, value: 'win32' })
+      service = svc({ platform: undefined, execFile: execFile as unknown as UsageDeps['execFile'] }, () => 'on')
+    } finally {
+      Object.defineProperty(process, 'platform', host)
+    }
+    const rows = (await service.report()).agents
+    expect(rows.find((row) => row.id === 'claude-code')).toMatchObject({
+      available: false,
+      error: expect.stringContaining('macOS Keychain')
+    })
+    expect(execFile).not.toHaveBeenCalled()
+  })
+
+  it('leaves Keychain-backed usage unavailable on Windows even when opted in', async () => {
+    const execFile = vi.fn()
+    const service = svc({ platform: 'win32', execFile: execFile as unknown as UsageDeps['execFile'] }, () => 'on')
+    const rows = (await service.report()).agents
+    for (const id of ['claude-code', 'antigravity']) {
+      expect(rows.find((row) => row.id === id)).toMatchObject({ available: false, error: expect.stringContaining('macOS Keychain') })
+    }
+    expect(execFile).not.toHaveBeenCalled()
+  })
+
   it('caches within the 60s window and recomputes past it', async () => {
     let t = 1000
     const fetchSpy = vi.fn(async () => ({ ok: true, status: 200, json: async () => ({}) })) as unknown as typeof fetch
@@ -113,6 +142,7 @@ describe('UsageService', () => {
         _options: unknown,
         callback: (error: Error | null, stdout: string, stderr: string) => void
       ) => {
+        expect(_options).toMatchObject({ windowsHide: true })
         expect(command).toBe('kimi')
         expect(args).toEqual(['provider', 'list', '--json'])
         auth = { accessToken: 'fresh', expiresAt: 10_000 }
@@ -212,7 +242,7 @@ describe('UsageService', () => {
   })
 
   it('antigravity is opt-in gated: off → needsOptIn, keychain never read', async () => {
-    const execSpy = vi.fn((_c: string, _a: string[], cb: (e: Error | null, o: string) => void) =>
+    const execSpy = vi.fn((_c: string, _a: string[], _options: unknown, cb: (e: Error | null, o: string) => void) =>
       cb(new Error('x'), '')
     ) as unknown as UsageDeps['execFile']
     const s = svc({ execFile: execSpy }, () => null) // both keychain gates off
@@ -223,7 +253,7 @@ describe('UsageService', () => {
   })
 
   it('claude is opt-in gated: off → needsOptIn NO SOURCE YET; the Keychain is never read', async () => {
-    const execSpy = vi.fn((_c: string, _a: string[], cb: (e: Error | null, o: string) => void) =>
+    const execSpy = vi.fn((_c: string, _a: string[], _options: unknown, cb: (e: Error | null, o: string) => void) =>
       cb(new Error('x'), '')
     ) as unknown as UsageDeps['execFile']
     const s = svc({ execFile: execSpy }, () => null) // setting off
@@ -241,12 +271,11 @@ describe('UsageService', () => {
   })
 
   it('claude blocked Keychain read falls back to the creds-file token (fresh-machine dogfood find)', async () => {
-    const denied = ((_c: string, _a: string[], cb: (e: Error | null, out: string) => void) =>
+    const denied = ((_c: string, _a: string[], _options: unknown, cb: (e: Error | null, out: string) => void) =>
       cb(Object.assign(new Error('interaction not allowed'), { code: 36 }), '')) as unknown as UsageDeps['execFile']
     const fetchSpy = vi.fn(async () => ({ ok: true, status: 200, json: async () => ({}) })) as unknown as typeof fetch
-    const s = svc(
-      { execFile: denied, fetch: fetchSpy, readClaudeCredsFile: () => 'file-tok' },
-      (k) => (k === 'usage.claudeKeychain' ? 'on' : null)
+    const s = svc({ execFile: denied, fetch: fetchSpy, readClaudeCredsFile: () => 'file-tok' }, (k) =>
+      k === 'usage.claudeKeychain' ? 'on' : null
     )
     const claude = (await s.report()).agents.find((r) => r.id === 'claude-code')!
     expect(claude.error).toBeNull()
@@ -257,7 +286,7 @@ describe('UsageService', () => {
   })
 
   it('claude blocked Keychain read with no file token → the Always Allow hint, not "not signed in"', async () => {
-    const denied = ((_c: string, _a: string[], cb: (e: Error | null, out: string) => void) =>
+    const denied = ((_c: string, _a: string[], _options: unknown, cb: (e: Error | null, out: string) => void) =>
       cb(Object.assign(new Error('interaction not allowed'), { code: 36 }), '')) as unknown as UsageDeps['execFile']
     const s = svc({ execFile: denied }, (k) => (k === 'usage.claudeKeychain' ? 'on' : null))
     const claude = (await s.report()).agents.find((r) => r.id === 'claude-code')!

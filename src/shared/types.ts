@@ -1,8 +1,10 @@
+import type { SandboxLevel } from './agents/sandbox'
+
 export type SessionStatus = 'starting' | 'running' | 'exited' | 'failed' | 'detached'
 
 // Activity ledger — milestones recorded as they happen, surfaced live in the title-bar strip
 // and available for daily summaries.
-export type ActivityKind = 'spawn' | 'merge' | 'discard'
+export type ActivityKind = 'spawn' | 'spawn_failed' | 'merge' | 'discard' | 'login'
 export interface ActivityEvent {
   id: string
   ts: number
@@ -56,6 +58,8 @@ export interface Preset {
   command: string
   args: string[]
   env: Record<string, string>
+  /** Managed Claude account, prepared at every spawn (including restore/failover). */
+  claudeProfileId?: string
   defaultCwd?: string
   icon?: string
   color?: string
@@ -64,8 +68,15 @@ export interface Preset {
   comingSoon?: boolean // shown disabled in the orchestrator picker; not yet wired to spawn
   free?: boolean // runs on a no-cost model — badged in the orchestrator picker (the $0 failover lead)
   // A one-line prompt typed into the pane once it's ready (used for orchestrators whose CLI has
-  // no system-prompt/instructions flag, so the briefing rides in as the first turn).
+  // no system-prompt/instructions flag so the briefing rides in as the first turn).
   openingPrompt?: string
+  // Default learning scopes for spawns from this preset (e.g. a ui-specialist chip carries
+  // ['renderer-ui']; core is always unioned in). Per-spawn contextScopes override; when neither
+  // is set the agent gets ALL durable scopes through the size governor (amended default).
+  contextScopes?: string[]
+  /** Default launch confinement for this chip. Per-spawn sandbox overrides this; otherwise
+   *  orchestrators default to full and workers to workspace-write. */
+  sandbox?: SandboxLevel
 }
 
 export interface Project {
@@ -83,18 +94,35 @@ export interface SessionRecord {
   tmuxName: string
   cwd: string
   title: string
-  /** Operator-given callsign, separate from the descriptive title. */
+  /** Operator-given voice name ('Chase') — separate from the descriptive title. */
   callsign?: string | null
   status: SessionStatus
   createdAt: number
   lastSeenAt: number
-  branch?: string | null // the product-prefixed worktree branch (null/absent for non-isolated sessions)
+  branch?: string | null // the product-seam-prefixed worktree branch (null/absent for non-isolated sessions)
   originRoot?: string | null // the repo the worktree was cut from (for merge/cleanup)
   task?: string | null // current task ("what am I doing") — seeded from spawn, updatable via set_task
-  owner?: string | null // orchestrator preset id that owns this worker (for owner grouping)
+  owner?: string | null // orchestrator preset id that owns this worker (for dashboard grouping)
   taskState?: TaskState | null // self-reported work state, distinct from the process `status`
   lastOutput?: string | null // bounded final terminal tail from an unexpected exit
   lastExitCode?: number | null // pty attach-client exit code accompanying that tail
+  /**
+   * Billing login captured AT SPAWN for default-credential claude panes (identity only, never
+   *  tokens) — drives the pane-header account badge. Null for profile panes
+   *  (their identity is read from their private config), non-claude CLIs, and pre-badge rows.
+   */
+  accountEmail?: string | null
+  /** Profile whose PRIVATE config this process launched with. Null on pre-migration panes. */
+  accountProfileId?: string | null
+  /** Last proven Claude conversation UUID; refreshed from its PID registry at account switch. */
+  claudeSessionId?: string | null
+  paneLabel?: string | null
+  launchPresetId?: string | null
+  accountVerifiedAfter?: number | null
+  /** Last cosmetic refresh failed; withhold stale identity without a verification spinner. */
+  accountIdentityUnverified?: boolean
+  /** Resolved from the actual launch command, including custom Claude presets. */
+  isClaude?: boolean
 }
 
 export interface WorktreeEntry {
@@ -105,6 +133,21 @@ export interface WorktreeEntry {
   dirty: boolean
   inUse: boolean
   sessionTitle?: string
+}
+
+// --- Artifacts / media viewer ---
+export type ArtifactType = 'pdf' | 'image' | 'html' | 'other'
+export interface ArtifactFile {
+  name: string
+  path: string
+  url: string // pathToFileURL(path).href — safe file:// for the in-app webview
+  type: ArtifactType
+  size: number // bytes
+  mtime: number // epoch ms
+}
+export interface ArtifactList {
+  dir: string | null
+  files: ArtifactFile[]
 }
 
 // A self-reported work state (distinct from the OS-level SessionStatus): a process can be

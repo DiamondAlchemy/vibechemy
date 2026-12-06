@@ -1,0 +1,5 @@
+› PROBE CODEX BRIEF line one of three. Do nothing, just wait.
+  ITEM 001: second line of the probe text.
+• Working (1s • esc to interrupt)
+› Ask Codex to do anything
+  GPT-6.1-Sol low · /some/path

@@ -28,6 +28,15 @@ export class SettledResizeCoordinator {
     if (!this.running) void this.drain()
   }
 
+  /**
+   * Drop any queued size without stopping: an in-flight transaction finishes, nothing trailing runs
+   * after it, and a later request() (even for the same size) runs normally. Used when a replacement
+   * viewer failed — a queued resize would otherwise spawn another pty behind the error overlay.
+   */
+  clear(): void {
+    this.latest = null
+  }
+
   stop(): void {
     this.stopped = true
     this.latest = null

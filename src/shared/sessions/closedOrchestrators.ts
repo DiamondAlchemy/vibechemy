@@ -14,8 +14,20 @@ export const REOPEN_WINDOW_MS = 72 * 60 * 60 * 1000 // 72h
  * "Claude" orchestras in different repos are DIFFERENT slots (different cwd); two in the same repo
  * collapse to the newest.
  */
-export function closedOrchestratorKey(r: { presetId: string; cwd: string }): string {
-  return `${canonicalPersonalAgentPresetId(r.presetId)}:${r.cwd}`
+export function closedOrchestratorKey(r: {
+  presetId: string
+  cwd: string
+  accountProfileId?: string | null
+  launchPresetId?: string | null
+}): string {
+  // Switching canonicalizes the role preset. Retain the profile's existing slot/dismiss key,
+  // so another account's live lead never hides this account's closed conversation.
+  const id =
+    r.launchPresetId ??
+    (r.accountProfileId && ['orchestrator', 'orchestrator-fable'].includes(r.presetId)
+      ? `profile-${r.accountProfileId}-orch`
+      : canonicalPersonalAgentPresetId(r.presetId))
+  return `${id}:${r.cwd}`
 }
 
 /** Persisted dismiss state: slot key → epoch ms the user banished it. A slot reappears only if a

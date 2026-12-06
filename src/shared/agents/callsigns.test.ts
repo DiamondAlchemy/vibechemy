@@ -8,7 +8,7 @@ describe('auto-callsigns', () => {
     expect(a).not.toBeNull()
     expect(b).not.toBeNull()
     expect(b!.toLowerCase()).not.toBe(a!.toLowerCase())
-    expect(pickCallsign(['beacon'], 0)).not.toBe('Beacon')
+    expect(pickCallsign(['chase'], 0)).not.toBe('Chase')
   })
   it('returns null when the pool is exhausted', () => {
     const all: string[] = []

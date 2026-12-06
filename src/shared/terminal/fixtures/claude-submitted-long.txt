@@ -1,0 +1,50 @@
+▝▜██████▀  Fable 5.1 with xhigh effort · Claude Max
+ ▝▝   ▝▝   /tmp/terminal-fixtures/workspace
+
+
+❯ PROBE 1 BRIEF. Reply with exactly one line: GOT first=<first word of line 1> items=<count of ITEM lines> last=<label of the last ITEM>. Do nothing else.
+  ITEM 001: step 1 of the brief, with enough words to make this line realistic for a worker task description and to pad the payload.
+  ITEM 002: step 2 of the brief, with enough words to make this line realistic for a worker task description and to pad the payload.
+  ITEM 003: step 3 of the brief, with enough words to make this line realistic for a worker task description and to pad the payload.
+  ITEM 004: step 4 of the brief, with enough words to make this line realistic for a worker task description and to pad the payload.
+  ITEM 005: step 5 of the brief, with enough words to make this line realistic for a worker task description and to pad the payload.
+  ITEM 006: step 6 of the brief, with enough words to make this line realistic for a worker task description and to pad the payload.
+  ITEM 007: step 7 of the brief, with enough words to make this line realistic for a worker task description and to pad the payload.
+  ITEM 008: step 8 of the brief, with enough words to make this line realistic for a worker task description and to pad the payload.
+  ITEM 009: step 9 of the brief, with enough words to make this line realistic for a worker task description and to pad the payload.
+  ITEM 010: step 10 of the brief, with enough words to make this line realistic for a worker task description and to pad the payload.
+  ITEM 011: step 11 of the brief, with enough words to make this line realistic for a worker task description and to pad the payload.
+  ITEM 012: step 12 of the brief, with enough words to make this line realistic for a worker task description and to pad the payload.
+  ITEM 013: step 13 of the brief, with enough words to make this line realistic for a worker task description and to pad the payload.
+  ITEM 014: step 14 of the brief, with enough words to make this line realistic for a worker task description and to pad the payload.
+  ITEM 015: step 15 of the brief, with enough words to make this line realistic for a worker task description and to pad the payload.
+  ITEM 016: step 16 of the brief, with enough words to make this line realistic for a worker task description and to pad the payload.
+  ITEM 017: step 17 of the brief, with enough words to make this line realistic for a worker task description and to pad the payload.
+  ITEM 018: step 18 of the brief, with enough words to make this line realistic for a worker task description and to pad the payload.
+  ITEM 019: step 19 of the brief, with enough words to make this line realistic for a worker task description and to pad the payload.
+  ITEM 020: step 20 of the brief, with enough words to make this line realistic for a worker task description and to pad the payload.
+  ITEM 021: step 21 of the brief, with enough words to make this line realistic for a worker task description and to pad the payload.
+  ITEM 022: step 22 of the brief, with enough words to make this line realistic for a worker task description and to pad the payload.
+  ITEM 023: step 23 of the brief, with enough words to make this line realistic for a worker task description and to pad the payload.
+  ITEM 024: step 24 of the brief, with enough words to make this line realistic for a worker task description and to pad the payload.
+  ITEM 025: step 25 of the brief, with enough words to make this line realistic for a worker task description and to pad the payload.
+  ITEM 026: step 26 of the brief, with enough words to make this line realistic for a worker task description and to pad the payload.
+  ITEM 027: step 27 of the brief, with enough words to make this line realistic for a worker task description and to pad the payload.
+  ITEM 028: step 28 of the brief, with enough words to make this line realistic for a worker task description and to pad the payload.
+  ITEM 029: step 29 of the brief, with enough words to make this line realistic for a worker task description and to pad the payload.
+  ITEM 030: step 30 of the brief, with enough words to make this line realistic for a worker task description and to pad the payload.
+  ITEM 031: step 31 of the brief, with enough words to make this line realistic for a worker task description and to pad the payload.
+  ITEM 032: step 32 of the brief, with enough words to make this line realistic for a worker task description and to pad the payload.
+  ITEM 033: step 33 of the brief, with enough words to make this line realistic for a worker task description and to pad the payload.
+  ITEM 034: step 34 of the brief, with enough words to make this line realistic for a worker task description and to pad the payload.
+  ITEM 035: step 35 of the brief, with enough words to make this line realistic for a worker task description and to pad the payload.
+  ITEM 036: step 36 of the brief, with enough words to make this line realistic for a worker task description and to pad the payload.
+  ITEM 037: step 37 of the brief, with enough words to make this line realistic for a worker task description and to pad the payload.
+  ITEM 038: step 38 of the brief, with enough words to make this line realistic for a worker task description and to pad the payload.
+
+✽ Sublimating… (0s)
+                                                                                                                                                                                     ◉ xhigh · /effort
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+❯ 
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+  paste again to expand

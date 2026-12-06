@@ -133,7 +133,7 @@ describe('WorktreeService', () => {
       'sleeper',
       'mc_s1',
       live,
-      'Sleeper · mc/rml-1',
+      'Sleeper · vc/rml-1',
       'running',
       1,
       1,

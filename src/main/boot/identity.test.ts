@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest'
-import { resolveIdentity } from './identity'
+import { allIdentities, resolveIdentity } from './identity'
 
 describe('resolveIdentity', () => {
   it('packaged owns the production identity', () => {
@@ -34,5 +34,13 @@ describe('resolveIdentity', () => {
     expect(resolveIdentity(false, { MCP_PORT: '0' }).mcpPort).toBe(4881)
     expect(resolveIdentity(false, { MCP_PORT: '-4' }).mcpPort).toBe(4881)
     expect(resolveIdentity(false, { MCP_PORT: '99999' }).mcpPort).toBe(4881)
+  })
+})
+
+// register_project refuses every application identity’s data folder.
+describe('allIdentities', () => {
+  it('is the packaged and the dev identity, from resolveIdentity itself', () => {
+    expect(allIdentities()).toEqual([resolveIdentity(true, {}), resolveIdentity(false, {})])
+    expect(allIdentities().map((i) => i.userDataDirName)).toEqual(['vibechemy', 'vibechemy-dev'])
   })
 })

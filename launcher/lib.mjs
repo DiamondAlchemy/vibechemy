@@ -70,3 +70,42 @@ export function assetUrl(release, name) {
   const asset = release.assets.find((a) => a && a.name === name)
   return asset && typeof asset.browser_download_url === 'string' ? asset.browser_download_url : null
 }
+
+export const RELEASES_URL = 'https://github.com/DiamondAlchemy/vibechemy/releases'
+
+/**
+ * Return the platform guidance printed by `npx vibechemy` when the host is not macOS arm64,
+ * or null on macOS arm64 where the launcher downloads and opens the macOS app.
+ * @param {string} platform e.g. process.platform
+ * @param {string} arch e.g. process.arch
+ * @returns {string | null}
+ */
+// eslint-disable-next-line @typescript-eslint/explicit-function-return-type -- plain JavaScript cannot carry TypeScript annotations
+export function unsupportedPlatformMessage(platform, arch) {
+  if (platform === 'darwin') {
+    if (arch === 'arm64') return null
+    return 'Prebuilt macOS releases are Apple Silicon (arm64) only for now; this Mac reports ' + arch + '.'
+  }
+  if (platform === 'win32') {
+    if (arch === 'x64') {
+      return [
+        'On a Windows 11 x64 PC (your Node reports x64), install Vibechemy using the setup (vibechemy-<version>-setup.exe) attached to GitHub releases from version 1.1.0 on:',
+        '  ' + RELEASES_URL,
+        'Otherwise (or until that release is published), run from source.'
+      ].join('\n')
+    }
+    return [
+      'The Windows setup requires a Windows 11 x64 PC; your Node reports ' +
+        arch +
+        ' (not supported on Windows ' +
+        arch +
+        ').',
+      'Releases: ' + RELEASES_URL
+    ].join('\n')
+  }
+  return (
+    'The npx launcher downloads the macOS (Apple Silicon) build; Windows 11 x64 uses the setup (vibechemy-<version>-setup.exe) on ' +
+    RELEASES_URL +
+    ' from version 1.1.0 on.'
+  )
+}

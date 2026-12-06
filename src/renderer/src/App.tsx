@@ -1,5 +1,7 @@
 import React, { useCallback, useEffect, useMemo, useReducer, useRef, useState } from 'react'
 import { api } from './api'
+import { summonOrchestrator } from './summonOrchestrator'
+import { onProjectsChanged } from './projectsChanged'
 import { tombstonesReducer } from './tombstones'
 import { PaneGrid } from './components/PaneGrid'
 import { FreePaneLayout } from './components/FreePaneLayout'
@@ -189,11 +191,13 @@ function App(): React.JSX.Element {
     const offChanged = api.onMcEvent((e) => {
       if (e.kind === 'sessions') pull()
     })
+    const offProjects = onProjectsChanged(pull)
     const h = setInterval(pull, 6000)
     return () => {
       alive = false
       offExit()
       offChanged()
+      offProjects()
       clearInterval(h)
     }
   }, [])
@@ -366,11 +370,26 @@ function App(): React.JSX.Element {
     [orchPresetIds, orchestrators]
   )
 
+  const [summonError, setSummonError] = useState<string | null>(null)
   const summonOrch = useCallback(
     async (presetId: string) => {
-      const spawned = await api.spawnSession(presetId, currentProjectId, false)
-      await refresh() // ensure the new session is in `sessions` before we activate its tab (no wrong-tab flash)
-      setActiveOrchId(spawned.id)
+      setSummonError(null)
+      await summonOrchestrator(
+        () => api.spawnSession(presetId, currentProjectId, false),
+        (spawned) => {
+          if (latestProjectId.current !== currentProjectId) return
+          const roster = sessionsRef.current
+          if (!roster.some((session) => session.id === spawned.id)) {
+            sessionsRef.current = [...roster, spawned]
+            setSessions(sessionsRef.current)
+          }
+          setActiveOrchId(spawned.id)
+        },
+        async () => {
+          if (latestProjectId.current === currentProjectId) await refresh()
+        },
+        setSummonError
+      )
     },
     [currentProjectId, refresh]
   )
@@ -422,7 +441,7 @@ function App(): React.JSX.Element {
             </svg>
           </span>
           <span className="wordmark">Vibechemy</span>
-          {appVer && <span className="ver">v{appVer}</span>}
+          {appVer && <span className="ver" title={api.platform === 'win32' ? 'Windows updates are manual. Quit and close all panes, then run the new installer.' : undefined}>v{appVer}</span>}
         </div>
 
         <div className="center">
@@ -559,6 +578,7 @@ function App(): React.JSX.Element {
           presets={presets}
           onSelectOrch={setActiveOrchId}
           onCloseOrch={closeOrch}
+          summonError={summonError}
           onSummon={summonOrch}
           tombstones={orchTombstones}
           presetLabel={presetLabel}
@@ -602,7 +622,7 @@ function App(): React.JSX.Element {
               onDismissTombstone={dismissTombstone}
             />
           )}
-          <CommandBar projectId={currentProjectId} onRan={refresh} />
+          <CommandBar presets={presets} projectId={currentProjectId} onRan={refresh} />
         </main>
         <RightDock projectId={currentProjectId} side={orchPin === 'left' ? 'right' : 'left'} />
       </div>
