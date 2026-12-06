@@ -139,9 +139,9 @@ Supported on **macOS (Apple Silicon)** and **Windows 11 x64**. Linux is not test
 
 On Windows, panes run inside a small per-user background session host instead of `tmux` so they
 survive window close; use **File → Quit and Close All Panes...** to stop the host cleanly. In a
-normal run, the Windows setup (`vibechemy-<version>-setup.exe`, attached to GitHub releases from
-version 1.1.0 on; until that release is published, Windows users run from source) installs for the
-current user without Administrator rights and is unsigned; automatic updates are not wired on
+normal run, the Windows setup (`vibechemy-<version>-setup.exe`, attached to
+[GitHub Releases](https://github.com/DiamondAlchemy/vibechemy/releases) from version 1.1.0 on)
+installs for the current user without Administrator rights and is unsigned; automatic updates are not wired on
 Windows yet, and on-device voice dictation is macOS only. Known Windows limits: Windows 11 x64
 only; security software that blocks WMI process creation is not handled; linking `node_modules` into
 isolated worktrees requires Windows Developer Mode or an elevated app (otherwise the worktree starts
@@ -171,10 +171,10 @@ macOS (Apple Silicon) — download, verify, and launch the latest release:
 npx vibechemy
 ```
 
-Windows 11 x64 — the unsigned current-user setup (`vibechemy-<version>-setup.exe`) is attached to
-[GitHub Releases](https://github.com/DiamondAlchemy/vibechemy/releases) from version 1.1.0 on;
-until that release is published, run from source below (see
-[Windows 11 setup](./GETTING-STARTED.md#windows-11-x64)).
+Windows 11 x64 — download the unsigned current-user setup (`vibechemy-<version>-setup.exe`) from
+the latest [GitHub Release](https://github.com/DiamondAlchemy/vibechemy/releases/latest) and run it
+(see [Windows 11 setup](./GETTING-STARTED.md#windows-11-x64)). `npx vibechemy` downloads the macOS
+build only.
 
 Or run from source on macOS:
 

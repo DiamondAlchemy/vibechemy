@@ -231,8 +231,8 @@ npm.cmd --version
 
 The Windows setup (`vibechemy-<version>-setup.exe`) is attached to
 [GitHub Releases](https://github.com/DiamondAlchemy/vibechemy/releases) from version 1.1.0 on.
-Until that release is published, run from source using the section below. Once a release carrying
-`vibechemy-<version>-setup.exe` is published, download it and double-click it.
+Download it from the [latest release](https://github.com/DiamondAlchemy/vibechemy/releases/latest)
+and double-click it. Running from source (the section below) works too.
 
 - **Unsigned setup and SmartScreen:** The Windows setup is not code-signed yet. Windows Defender
   SmartScreen may show a **"Windows protected your PC"** prompt. Click **More info**, confirm the
