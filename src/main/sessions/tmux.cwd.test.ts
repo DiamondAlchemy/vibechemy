@@ -13,6 +13,7 @@ vi.mock('node:child_process', async (importOriginal) => ({
   execFile: Object.assign(exec, { [Symbol.for('nodejs.util.promisify.custom')]: exec })
 }))
 import * as tmux from './tmux'
+vi.mock('./tmuxClipboard', () => ({ resolveClipboardCommand: async () => 'pbcopy' }))
 
 beforeEach(() => {
   tmux.setTmuxSocket('mc-audit-cwd-unit')

@@ -6,6 +6,9 @@ describe('home folder labels', () => {
     ['/Users/tester', '~'],
     ['/Users/tester/work/', '~/work/'],
     ['/Users/tester/a\\b', '~/a\\b'],
+    ['/home/tester', '~'],
+    ['/home/tester/work/', '~/work/'],
+    ['/home/testersson/repo', '~/repo'],
     ['C:\\Users\\Test User', '~'],
     ['d:/Users/tester/work', '~/work'],
     ['E:\\users/tester\\My Work/', '~\\My Work/']
@@ -16,6 +19,13 @@ describe('home folder labels', () => {
   it.each([
     '/Users/',
     '/users/tester/work',
+    '/srv/Users/tester/repo',
+    '/home/',
+    '/Home/tester/work',
+    '/srv/home/tester/work',
+    '/homes/tester/work',
+    '/opt/work/repo',
+    '/var/tmp',
     '/tmp/work',
     'C:/Users/',
     'C:/Userspace/tester',

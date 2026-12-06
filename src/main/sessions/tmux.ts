@@ -11,6 +11,7 @@ import {
 } from '@shared/terminal/sendDelivery'
 import { paneCharDiff, STABLE_DIFF_TOLERANCE } from './paneReady'
 import { shellQuote } from '../presets/PresetRegistry'
+import { resolveClipboardCommand } from './tmuxClipboard'
 
 const exec = promisify(execFile)
 // A newly started server inherits its client's cwd. Never anchor it in a disposable worktree.
@@ -179,11 +180,18 @@ export async function configureServer(): Promise<void> {
     )
   )
   await pexec('tmux', t('bind-key', '-n', 'WheelDownPane', 'if-shell', '-Ft=', wheelCond, 'send-keys -Mt=', ''))
-  // Drag selection copies to the macOS clipboard and keeps its highlight. A plain click exits copy
+  // Drag selection copies to the system clipboard and keeps its highlight. A plain click exits copy
   // mode so the next keystroke reaches the live prompt. A drag re-enters selection through
   // MouseDrag1Pane and copies on release.
+  const clipboard = await resolveClipboardCommand()
   for (const table of ['copy-mode', 'copy-mode-vi']) {
-    await pexec('tmux', t('bind-key', '-T', table, 'MouseDragEnd1Pane', 'send-keys', '-X', 'copy-pipe', 'pbcopy'))
+    if (clipboard) {
+      await pexec('tmux', t('bind-key', '-T', table, 'MouseDragEnd1Pane', 'send-keys', '-X', 'copy-pipe', clipboard))
+    } else {
+      // Clear the default or a previous tool's binding. Shift-drag selects in xterm for copying.
+      // Right-click Copy sees only xterm's selection, so it cannot copy the highlighted tmux drag.
+      await pexec('tmux', t('unbind-key', '-T', table, 'MouseDragEnd1Pane'))
+    }
     await pexec('tmux', t('bind-key', '-T', table, 'MouseDown1Pane', 'send-keys', '-X', 'cancel'))
   }
 }

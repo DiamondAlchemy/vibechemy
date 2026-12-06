@@ -4,7 +4,7 @@ export function folderBasename(path: string): string {
 
 /** Abbreviate home-folder prefixes for display, preserving the rest of the path verbatim. */
 export function shortHome(path: string): string {
-  if (path.startsWith('/')) return path.replace(/^\/Users\/[^/]+/, '~')
+  if (path.startsWith('/')) return path.replace(/^\/(?:Users|home)\/[^/]+/, '~')
   return path.replace(/^[a-z]:[\\/]Users[\\/][^\\/]+/i, '~')
 }
 
