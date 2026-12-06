@@ -2,6 +2,14 @@ import { describe, it, expect } from 'vitest'
 import { parseOpencodeModels, presetsFromModels, opencodeIdFor, DEFAULT_OPENCODE_MODELS } from './opencode'
 
 describe('opencode model roster', () => {
+  it('provides both default models and respects a custom roster', () => {
+    expect(parseOpencodeModels(null).map((m) => m.model)).toEqual(['zai-coding-plan/glm-5.3', 'minimax/MiniMax-M3'])
+    expect(
+      parseOpencodeModels(JSON.stringify([{ id: 'opencode-custom', label: 'Custom', model: 'minimax/user-choice' }]))[0]
+        .model
+    ).toBe('minimax/user-choice')
+  })
+
   it('falls back to defaults on null/garbage/empty', () => {
     expect(parseOpencodeModels(null)).toEqual(DEFAULT_OPENCODE_MODELS)
     expect(parseOpencodeModels('not json')).toEqual(DEFAULT_OPENCODE_MODELS)

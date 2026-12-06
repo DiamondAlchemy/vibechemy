@@ -12,28 +12,28 @@ beforeEach(() => {
 
 describe('SettingsStore', () => {
   it('returns null when the key is absent', () => {
-    expect(store.get('ui.theme')).toBeNull()
+    expect(store.get('galaxy.vaultPath')).toBeNull()
   })
 
   it('sets then gets a value', () => {
-    store.set('ui.theme', 'blueprint')
-    expect(store.get('ui.theme')).toBe('blueprint')
+    store.set('galaxy.vaultPath', '/home/tester/brain')
+    expect(store.get('galaxy.vaultPath')).toBe('/home/tester/brain')
   })
 
   it('overwrites an existing value (upsert, not duplicate)', () => {
-    store.set('ui.theme', 'blueprint')
-    store.set('ui.theme', 'dark')
-    expect(store.get('ui.theme')).toBe('dark')
-    const count = db.prepare("SELECT COUNT(*) AS n FROM settings WHERE key='ui.theme'").get() as {
+    store.set('galaxy.defaultSource', 'brain')
+    store.set('galaxy.defaultSource', 'projects')
+    expect(store.get('galaxy.defaultSource')).toBe('projects')
+    const count = db.prepare("SELECT COUNT(*) AS n FROM settings WHERE key='galaxy.defaultSource'").get() as {
       n: number
     }
     expect(count.n).toBe(1)
   })
 
   it('keeps independent keys independent', () => {
-    store.set('ui.theme', 'blueprint')
-    store.set('agent.defaultPreset', 'shell')
-    expect(store.get('ui.theme')).toBe('blueprint')
-    expect(store.get('agent.defaultPreset')).toBe('shell')
+    store.set('galaxy.vaultPath', '/a')
+    store.set('galaxy.defaultSource', 'brain')
+    expect(store.get('galaxy.vaultPath')).toBe('/a')
+    expect(store.get('galaxy.defaultSource')).toBe('brain')
   })
 })

@@ -1538,6 +1538,9 @@ input { outline: none; font-family: var(--sans); }
 .oc-models-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
 .oc-saved { color: var(--green, #3ecf6a); font: 10.5px var(--mono); }
 .oc-model-row { display: flex; gap: 6px; align-items: center; }
+.profile-account-row { flex-wrap: wrap; }
+.profile-account-email { font: 11px var(--mono); overflow-wrap: anywhere; color: var(--text); }
+.profile-account-warning { font: 600 11px var(--mono); color: var(--amber); background: rgba(255, 194, 75, 0.12); border-radius: 4px; padding: 3px 6px; }
 .oc-input { background: rgba(255, 255, 255, 0.05); border: 1px solid var(--hairline); border-radius: 6px; color: var(--text); font: 11.5px var(--mono); padding: 5px 8px; min-width: 0; }
 .oc-label { flex: 0 0 92px; }
 .oc-slug { flex: 1; }
@@ -1619,4 +1622,11 @@ input { outline: none; font-family: var(--sans); }
   cursor: nwse-resize;
   background: linear-gradient(135deg, transparent 48%, rgba(255, 255, 255, 0.22) 48%);
   border-radius: 0 0 9px 0;
+}
+
+.pane-attach-error {
+  position: absolute; left: 0; right: 0; bottom: 0; z-index: 3;
+  display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 10px;
+  padding: 12px; text-align: center; color: var(--amber); font: 11.5px var(--mono);
+  background: var(--surface-solid);
 }

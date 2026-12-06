@@ -1,15 +1,14 @@
 /**
  * User-editable OpenCode model roster: the `opencode.models` setting
  * drives the opencode-* preset family — change a model's slug or add new models from
- * Settings without touching code. The two built-ins keep their historical preset ids so
- * command aliases ("glm", "minimax") and existing sessions stay valid.
+ * Settings without touching code. Existing user-configured models retain their stable IDs.
  */
 import type { Preset } from '../types'
 
 export const OPENCODE_MODELS_KEY = 'opencode.models'
 
 export interface OpencodeModel {
-  /** Preset id — 'opencode-' + slug. Stable ids matter for sessions and aliases. */
+  /** Preset id — 'opencode-' + slug. Stable ids matter (sessions + voice aliases). */
   id: string
   /** Chip / pane label ("GLM", "Kimi K3"). */
   label: string

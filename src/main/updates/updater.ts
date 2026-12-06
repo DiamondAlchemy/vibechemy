@@ -10,7 +10,7 @@ import { IPC, type UpdateReadyMsg } from '@shared/ipc'
  * applies on the next natural quit via autoInstallOnAppQuit.
  */
 export function initUpdater(getWindow: () => BrowserWindow | null): void {
-  if (!app.isPackaged) return
+  if (!app.isPackaged || process.platform === 'win32') return
 
   autoUpdater.autoDownload = true
   autoUpdater.autoInstallOnAppQuit = true
@@ -39,6 +39,7 @@ export function initUpdater(getWindow: () => BrowserWindow | null): void {
 
 /** Apply the staged update now (renderer chip → IPC). No-op if nothing is staged. */
 export function installUpdateNow(): void {
+  if (process.platform === 'win32') return
   try {
     autoUpdater.quitAndInstall()
   } catch (err) {

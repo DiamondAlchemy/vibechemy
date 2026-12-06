@@ -1,5 +1,16 @@
 import { describe, it, expect } from 'vitest'
-import { mkdtempSync, readFileSync, existsSync } from 'node:fs'
+import {
+  mkdtempSync,
+  readFileSync,
+  existsSync,
+  writeFileSync,
+  mkdirSync,
+  lstatSync,
+  symlinkSync,
+  readdirSync,
+  rmSync,
+  chmodSync
+} from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import {
@@ -13,6 +24,44 @@ import {
 } from './setup'
 
 describe('orchestrator setup', () => {
+  it('explains first-task delivery and how to continue an existing worker', () => {
+    expect(ORCHESTRATOR_BRIEFING).toContain("A spawn's task is delivered the same way")
+    expect(ORCHESTRATOR_BRIEFING).toContain('blocked-dialog')
+  })
+  it('briefing lists register_project right after list_projects', () => {
+    const lines = ORCHESTRATOR_BRIEFING.split('\n')
+    const at = lines.findIndex((l) => l.startsWith('- list_projects — '))
+    expect(lines[at + 1]).toMatch(/^- register_project\(\{ name, path \}\) — /)
+    expect(lines[at + 1]).toMatch(/existing:true/)
+    expect(lines[at + 1]).toMatch(/never created/)
+  })
+  // Checks POSIX symlink replacement and file permissions.
+  it.skipIf(process.platform === 'win32').each(['file', 'link'])(
+    'replaces an existing %s with a private MCP config',
+    (kind) => {
+      const base = mkdtempSync(join(tmpdir(), 'orchestrator-config-'))
+      try {
+        const dir = join(base, 'orchestrator')
+        mkdirSync(dir)
+        const config = join(dir, 'mcp.json')
+        const outside = join(base, 'original')
+        writeFileSync(outside, 'keep')
+        if (kind === 'link') symlinkSync(outside, config)
+        else {
+          writeFileSync(config, 'old')
+          chmodSync(config, 0o644)
+        }
+        writeOrchestratorConfig(base, 'example-token', 'http://localhost/mcp')
+        expect(lstatSync(config).isFile()).toBe(true)
+        expect(lstatSync(config).mode & 0o777).toBe(0o600)
+        expect(readFileSync(outside, 'utf8')).toBe('keep')
+        expect(readdirSync(dir)).toEqual(['mcp.json'])
+      } finally {
+        rmSync(base, { recursive: true, force: true })
+      }
+    }
+  )
+
   it('writes an mcp.json carrying the live token + url', () => {
     const base = mkdtempSync(join(tmpdir(), 'mc-orch-'))
     const { dir, mcpConfig } = writeOrchestratorConfig(base, 'TOK123', 'http://127.0.0.1:4880/mcp')

@@ -9,11 +9,11 @@ const RPC_TIMEOUT_MS = 12_000
  * handshake (initialize → initialized → account/rateLimits/read), read the id:2 response, kill.
  * The app-server reads ~/.codex/auth.json and authenticates itself.
  */
-function codexRateLimits(spawn: UsageDeps['spawn']): Promise<CodexRateLimitsResult & { planType?: string }> {
+function codexRateLimits(spawn: UsageDeps['spawn'], executable: string): Promise<CodexRateLimitsResult & { planType?: string }> {
   return new Promise((resolve, reject) => {
     let cp: ReturnType<UsageDeps['spawn']>
     try {
-      cp = spawn('codex', ['app-server', '--stdio'], { stdio: ['pipe', 'pipe', 'ignore'] })
+      cp = spawn(executable, ['app-server', '--stdio'], { stdio: ['pipe', 'pipe', 'ignore'], windowsHide: true })
     } catch (e) {
       return reject(new Error(`codex not runnable: ${e instanceof Error ? e.message : String(e)}`))
     }
@@ -76,7 +76,10 @@ export function codexAdapter(): UsageAdapter {
     burnId: 'codex',
     available: true,
     async fetchRemaining(d: UsageDeps) {
-      const result = await codexRateLimits(d.spawn)
+      const executable =
+        d.platform === 'win32' ? (await import('../../agents/programFinder')).findNativeProgram('codex') : 'codex'
+      if (!executable) throw new Error('Codex usage requires a native Codex executable on Windows.')
+      const result = await codexRateLimits(d.spawn, executable)
       const plan =
         result?.rateLimits && typeof (result.rateLimits as { planType?: string }).planType === 'string'
           ? (result.rateLimits as { planType?: string }).planType!

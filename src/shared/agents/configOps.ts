@@ -1,16 +1,21 @@
-// Agent configuration operations mutate ONLY the deliberately malleable operational settings —
-// the role→model table, the OpenCode model roster, custom agent
-// chips, and account-profile labels/roles. Nothing else is reachable through this seam: no tokens,
-// no system settings, and account SIGN-IN stays a human step in Settings.
+// Orchestrators can edit the role-to-model mapping, OpenCode roster, custom agent chips and account
+// labels or roles. Sign-in remains a separate user action in Settings.
 //
-// Pure: reads via the injected getter, returns the writes to perform + a spoken-back summary.
-// The caller (ControlPlane.configureAgents) persists the writes through the SAME writeSetting
-// path the Settings UI uses, so live preset re-materialization fires identically.
+// Read through the injected getter and return the writes with a spoken summary.
+// ControlPlane.configureAgents persists the writes through the same path as Settings so presets
+// refresh consistently.
 
 import { modelSettingKey, effortSettingKey, MODEL_DEFAULTS, type ModelFamily, type ModelRole } from './models'
 import { OPENCODE_MODELS_KEY, parseOpencodeModels, opencodeIdFor, type OpencodeModel } from './opencode'
 import { CUSTOM_AGENTS_KEY, parseCustomAgents, customIdFor, type CustomAgent } from './custom'
-import { PROFILES_KEY, parseAgentProfiles, newProfileId, type AgentProfile, type ProfileRole } from './profiles'
+import {
+  PROFILES_KEY,
+  parseAgentProfiles,
+  newProfileId,
+  isWindowsDeviceName,
+  type AgentProfile,
+  type ProfileRole
+} from './profiles'
 
 export type AgentConfigAction =
   | { action: 'set_model'; family: ModelFamily; role: ModelRole; model?: string; effort?: string }
@@ -22,6 +27,24 @@ export type AgentConfigAction =
   | { action: 'rename_account'; ref: string; label: string }
   | { action: 'set_account_role'; ref: string; accountRole: ProfileRole }
   | { action: 'remove_account'; ref: string }
+
+const ACTION_REQUIRES_CONFIRM: Record<AgentConfigAction['action'], boolean> = {
+  set_model: false,
+  add_opencode_model: false,
+  remove_opencode_model: true,
+  add_custom_agent: true,
+  remove_custom_agent: true,
+  add_account: false,
+  rename_account: false,
+  set_account_role: false,
+  remove_account: true
+}
+
+/** Security boundary for voice-operable config. Explicit mapping makes new actions fail typecheck
+ * until their confirmation policy is deliberately classified. */
+export function configActionRequiresConfirm(action: AgentConfigAction['action']): boolean {
+  return ACTION_REQUIRES_CONFIRM[action]
+}
 
 export interface ConfigWrite {
   key: string
@@ -37,22 +60,32 @@ export interface AgentConfigSnapshot {
 
 type Read = (key: string) => string | null
 
-/** The current operational config before or after a change. */
-export function agentConfigSnapshot(read: Read): AgentConfigSnapshot {
+export const HIDDEN_CUSTOM_AGENT_COMMAND = '<hidden>'
+
+export interface AgentConfigSnapshotOptions {
+  redactCommands?: boolean
+}
+
+/** The current agent settings exposed to orchestrators before and after a change. */
+export function agentConfigSnapshot(read: Read, options: AgentConfigSnapshotOptions = {}): AgentConfigSnapshot {
   const families: ModelFamily[] = ['claude', 'codex']
   const roles: ModelRole[] = ['lead', 'worker']
   const models = families.flatMap((family) =>
     roles.map((role) => ({
       family,
       role,
-      model: read(modelSettingKey(family, role))?.trim() || MODEL_DEFAULTS[modelSettingKey(family, role)] || '(CLI default)',
+      model:
+        read(modelSettingKey(family, role))?.trim() || MODEL_DEFAULTS[modelSettingKey(family, role)] || '(CLI default)',
       effort: family === 'codex' ? read(effortSettingKey(family, role))?.trim() || null : null
     }))
   )
+  const customAgents = parseCustomAgents(read(CUSTOM_AGENTS_KEY))
   return {
     models,
     opencodeModels: parseOpencodeModels(read(OPENCODE_MODELS_KEY)),
-    customAgents: parseCustomAgents(read(CUSTOM_AGENTS_KEY)),
+    customAgents: options.redactCommands
+      ? customAgents.map((agent) => ({ ...agent, command: HIDDEN_CUSTOM_AGENT_COMMAND }))
+      : customAgents,
     accounts: parseAgentProfiles(read(PROFILES_KEY)).map((p) => ({ id: p.id, label: p.label, role: p.role }))
   }
 }
@@ -69,8 +102,14 @@ function findByRef<T extends { id: string; label: string }>(list: T[], ref: stri
   return hit
 }
 
-/** Apply one action → the setting writes to persist + a short confirmation for the user. */
-export function applyConfigAction(read: Read, a: AgentConfigAction): { writes: ConfigWrite[]; summary: string } {
+/** Apply one action → the setting writes to persist + a short confirmation for the user. `platform` only words the
+ * account-removal summary: Windows saves the roster only after the account's folder is gone, macOS and Linux delete
+ * its saved login after the save, best effort. */
+export function applyConfigAction(
+  read: Read,
+  a: AgentConfigAction,
+  platform?: string
+): { writes: ConfigWrite[]; summary: string } {
   switch (a.action) {
     case 'set_model': {
       const writes: ConfigWrite[] = []
@@ -161,7 +200,12 @@ export function applyConfigAction(read: Read, a: AgentConfigAction): { writes: C
       const hit = findByRef(list, a.ref, 'account')
       return {
         writes: [{ key: PROFILES_KEY, value: JSON.stringify(list.filter((p) => p.id !== hit.id)) }],
-        summary: `removed account "${hit.label}" (its chips are gone; its saved login stays in the Keychain, harmless)`
+        summary:
+          platform !== 'win32'
+            ? `removed account "${hit.label}" (its chips are gone; its saved login is deleted with it, best effort)`
+            : isWindowsDeviceName(hit.id)
+              ? `removed account "${hit.label}" (its chips are gone; its folder was not looked at)`
+              : `removed account "${hit.label}" (its chips are gone; its saved login, if it had one, was deleted)`
       }
     }
   }

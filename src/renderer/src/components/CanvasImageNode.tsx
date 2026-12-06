@@ -1,3 +1,4 @@
+import { localFileUrl } from '@shared/filePath'
 import React, { useCallback, useEffect, useRef } from 'react'
 import { MIN_IMAGE_FRAC, type CanvasImage as Img } from '@shared/canvas/decor'
 import {
@@ -7,12 +8,6 @@ import {
   clampHorizonY,
   type ClientToCanvasPoint
 } from '@shared/canvas/layout'
-
-/** Build a file:// URL from an absolute path, percent-encoding each segment so a legal filename
- *  char like '#', '?', '%', or a space doesn't truncate/break the URL. */
-function toFileUrl(path: string): string {
-  return 'file://' + path.split('/').map(encodeURIComponent).join('/')
-}
 
 // A staged image on the Free-mode canvas. Move it by the header grip, resize from the corner,
 // delete with ✕. The picture itself is HTML5-draggable: dragging it onto a terminal pane drops
@@ -98,7 +93,7 @@ export function CanvasImageNode({
       </div>
       <img
         className="canvas-image-body"
-        src={toFileUrl(image.path)}
+        src={localFileUrl(image.path)}
         alt=""
         draggable
         onDragStart={(e) => {

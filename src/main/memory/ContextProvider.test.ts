@@ -1,5 +1,5 @@
 import { describe, it, expect, beforeEach } from 'vitest'
-import { mkdtempSync, writeFileSync, readFileSync, existsSync } from 'node:fs'
+import { mkdtempSync, writeFileSync, readFileSync, existsSync, mkdirSync } from 'node:fs'
 import { execFileSync } from 'node:child_process'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -102,7 +102,7 @@ describe('ContextProvider projection (integration)', () => {
     ms.readProject(projectRoot) // creates .vibechemy/ + MEMORY.md + LEARNINGS.md stub
     writeFileSync(
       join(projectRoot, '.vibechemy', 'LEARNINGS.md'),
-      '# Shared learnings\n\n- day 1: build script renamed to `npm run ship`'
+      '# Shared learnings\n\n- 2026-06-02: build script renamed to `npm run ship`'
     )
 
     await provider.prepare('claude', projectRoot, 'proj-1') // seed source → project body omitted, but learnings included
@@ -117,8 +117,77 @@ describe('ContextProvider projection (integration)', () => {
   })
 })
 
+describe('ContextProvider scoped learnings', () => {
+  const seedScopes = (): void => {
+    const dir = join(projectRoot, '.vibechemy', 'learnings')
+    mkdirSync(dir, { recursive: true })
+    writeFileSync(join(dir, 'core.md'), '# core\n\n- 2026-06-02 — CORE_DOCTRINE\n')
+    writeFileSync(join(dir, 'terminal.md'), '# terminal\n\n- 2026-07-01 — TERMINAL_WHEEL\n')
+    writeFileSync(join(dir, 'renderer-ui.md'), '# ui\n\n- 2026-07-02 — UI_DOCK\n')
+    writeFileSync(join(dir, 'SCOPES.md'), '# scopes\n\n- terminal — tmux/xterm pane layer\n')
+  }
+
+  it('a spawn with no contextScopes gets ALL durable scopes (amended default)', async () => {
+    seedScopes()
+    await provider.prepare('codex', projectRoot, 'proj-1')
+    const agents = readFileSync(join(projectRoot, 'AGENTS.md'), 'utf8')
+    expect(agents).toContain('CORE_DOCTRINE')
+    expect(agents).toContain('TERMINAL_WHEEL')
+    expect(agents).toContain('UI_DOCK')
+    // multiple scopes render with subheadings
+    expect(agents).toContain('### core')
+    expect(agents).toContain('### terminal')
+  })
+
+  it('explicit contextScopes narrows to core+named, unknown slugs ignored', async () => {
+    seedScopes()
+    await provider.prepare('codex', projectRoot, 'proj-1', projectRoot, { contextScopes: ['nope', 'terminal'] })
+    const agents = readFileSync(join(projectRoot, 'AGENTS.md'), 'utf8')
+    expect(agents).toContain('CORE_DOCTRINE')
+    expect(agents).toContain('TERMINAL_WHEEL')
+    expect(agents).not.toContain('UI_DOCK')
+  })
+
+  it('an explicit empty contextScopes injects NO learnings at all', async () => {
+    seedScopes()
+    await provider.prepare('codex', projectRoot, 'proj-1', projectRoot, { contextScopes: [] })
+    const agents = readFileSync(join(projectRoot, 'AGENTS.md'), 'utf8')
+    expect(agents).not.toContain('Shared learnings')
+    expect(agents).not.toContain('CORE_DOCTRINE')
+  })
+
+  it('renders the scope menu with absolute ORIGIN paths — also from an isolated worktree', async () => {
+    seedScopes()
+    const worktree = mkdtempSync(join(tmpdir(), 'mc-wt-'))
+    await provider.prepare('codex', projectRoot, 'proj-1', worktree)
+    const agents = readFileSync(join(worktree, 'AGENTS.md'), 'utf8')
+    expect(agents).toContain('read a scope file ONLY if your task touches it')
+    expect(agents).toContain(
+      `**terminal** — tmux/xterm pane layer — \`${join(projectRoot, '.vibechemy', 'learnings', 'terminal.md')}\``
+    )
+  })
+
+  it('the size governor elides oldest bullets and marks the block honestly', async () => {
+    const dir = join(projectRoot, '.vibechemy', 'learnings')
+    mkdirSync(dir, { recursive: true })
+    const big = (date: string, n: number): string => `- ${date} — ${'x'.repeat(n)}`
+    writeFileSync(
+      join(dir, 'core.md'),
+      ['# core', big('2026-06-01', 15_000), big('2026-07-14', 15_000), ''].join('\n\n')
+    )
+    await provider.prepare('codex', projectRoot, 'proj-1')
+    const agents = readFileSync(join(projectRoot, 'AGENTS.md'), 'utf8')
+    expect(agents).toContain('older learning')
+    expect(agents).toContain('elided for size')
+    expect(agents).toContain(join(projectRoot, '.vibechemy', 'learnings'))
+    // the oldest bullet must be the one elided (the newest 15k bullet fits under the 24k cap)
+    expect(agents).toContain('2026-07-14')
+    expect(agents).not.toContain('2026-06-01')
+  })
+})
+
 describe('ContextProvider git hygiene (info/exclude)', () => {
-  it('excludes artifact dirs in a real repo, idempotently, and never the context file', async () => {
+  it("excludes the app's artifact dirs in a real repo, idempotently, and never the context file", async () => {
     git(projectRoot, 'init', '-q')
     await provider.prepare('codex', projectRoot, 'proj-1')
 
@@ -151,5 +220,90 @@ describe('ContextProvider git hygiene (info/exclude)', () => {
     expect(excludeOf(projectRoot)).toContain('.playwright-mcp/')
     // …and git, run from inside the worktree, honors it.
     expect(git(wtPath, 'check-ignore', '.playwright-mcp/x.log').trim()).toBe('.playwright-mcp/x.log')
+  })
+})
+
+// Claude inlines @AGENTS.md. The imported file carries the full projection and CLAUDE.md points to
+// it, so both agents see the block and Claude loads it once.
+describe('ContextProvider: @-import de-duplication', () => {
+  const readIf = (name: string): string => {
+    const p = join(projectRoot, name)
+    return existsSync(p) ? readFileSync(p, 'utf8') : ''
+  }
+
+  it('CLAUDE.md importing @AGENTS.md: full block lands in AGENTS.md, pointer in CLAUDE.md', async () => {
+    writeFileSync(join(projectRoot, 'CLAUDE.md'), '# House rules\nKeep it tidy.\n\n@AGENTS.md\n')
+    writeFileSync(join(projectRoot, 'AGENTS.md'), '# Agents\n')
+
+    await provider.prepare('claude', projectRoot, 'proj-1')
+
+    const claude = readIf('CLAUDE.md')
+    const agents = readIf('AGENTS.md')
+    expect(agents).toContain('# Vibechemy — shared context')
+    expect(claude).toContain('lives in `AGENTS.md`')
+    expect(claude).not.toContain('# Vibechemy — shared context') // the heavy body is NOT duplicated
+    expect(claude.length).toBeLessThan(agents.length)
+    // human content and the import itself survive
+    expect(claude).toContain('# House rules')
+    expect(claude).toContain('@AGENTS.md')
+  })
+
+  it('a Codex-style (AGENTS.md) agent is still fully contexted in that same project', async () => {
+    writeFileSync(join(projectRoot, 'CLAUDE.md'), '# House rules\n\n@AGENTS.md\n')
+    writeFileSync(join(projectRoot, 'AGENTS.md'), '# Agents\n')
+
+    await provider.prepare('claude', projectRoot, 'proj-1')
+    await provider.prepare('codex', projectRoot, 'proj-1')
+
+    const agents = readIf('AGENTS.md')
+    expect(agents).toContain('# Vibechemy — shared context')
+    expect(agents).toContain('# Vibechemy — shared context')
+    expect(readIf('CLAUDE.md')).toContain('lives in `AGENTS.md`')
+  })
+
+  it('no import: unchanged behavior — block goes in the CLI file, siblings untouched', async () => {
+    writeFileSync(join(projectRoot, 'CLAUDE.md'), '# House rules\n')
+    writeFileSync(join(projectRoot, 'AGENTS.md'), '# Agents only\n')
+
+    await provider.prepare('claude', projectRoot, 'proj-1')
+
+    expect(readIf('CLAUDE.md')).toContain('# Vibechemy — shared context')
+    expect(readIf('AGENTS.md')).toBe('# Agents only\n') // sibling never touched
+  })
+
+  it('dangling import (sibling absent) keeps the full block in the CLI file', async () => {
+    writeFileSync(join(projectRoot, 'CLAUDE.md'), '# House rules\n\n@AGENTS.md\n')
+
+    await provider.prepare('claude', projectRoot, 'proj-1')
+
+    expect(readIf('CLAUDE.md')).toContain('# Vibechemy — shared context')
+    expect(existsSync(join(projectRoot, 'AGENTS.md'))).toBe(false)
+  })
+
+  it('mutual imports (cycle) keep the block in the CLI file rather than flip-flopping', async () => {
+    writeFileSync(join(projectRoot, 'CLAUDE.md'), '@AGENTS.md\n')
+    writeFileSync(join(projectRoot, 'AGENTS.md'), '@CLAUDE.md\n')
+
+    await provider.prepare('claude', projectRoot, 'proj-1')
+
+    expect(readIf('CLAUDE.md')).toContain('# Vibechemy — shared context')
+    expect(readIf('AGENTS.md')).not.toContain('# Vibechemy — shared context')
+  })
+
+  it('is idempotent across repeated projections (no drift, no nested markers)', async () => {
+    writeFileSync(join(projectRoot, 'CLAUDE.md'), '# House rules\n\n@AGENTS.md\n')
+    writeFileSync(join(projectRoot, 'AGENTS.md'), '# Agents\n')
+
+    await provider.prepare('claude', projectRoot, 'proj-1')
+    const c1 = readIf('CLAUDE.md')
+    const a1 = readIf('AGENTS.md')
+    await provider.prepare('claude', projectRoot, 'proj-1')
+    await provider.prepare('claude', projectRoot, 'proj-1')
+
+    expect(readIf('CLAUDE.md')).toBe(c1)
+    expect(readIf('AGENTS.md')).toBe(a1)
+    const count = (s: string): number => s.split(BLOCK_BEGIN).length - 1
+    expect(count(readIf('CLAUDE.md'))).toBe(1)
+    expect(count(readIf('AGENTS.md'))).toBe(1)
   })
 })

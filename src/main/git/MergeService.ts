@@ -10,7 +10,8 @@ import {
   pruneBranch,
   currentBranch,
   isWorktreeDirty,
-  commitAll
+  commitAll,
+  worktreePathKey
 } from '../sessions/worktree'
 
 export interface DiffResult {
@@ -132,7 +133,7 @@ export class MergeService {
     // the PROJECT ROOT while keeping {branch, originRoot} — its record then claims isolation at
     // the root, and the removal below would delete the whole project. A session whose cwd IS its
     // origin root never had a removable worktree: no-op as "clean", loudly.
-    if (resolve(worktreePath) === resolve(originRoot)) {
+    if (worktreePathKey(resolve(worktreePath)) === worktreePathKey(resolve(originRoot))) {
       console.warn(
         `[MergeService] refusing worktree removal for ${sessionId}: cwd "${worktreePath}" IS the ` +
           'project root (revived-after-prune record) — pane killed, nothing removed'

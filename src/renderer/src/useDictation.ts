@@ -20,6 +20,7 @@ export function isDictationBlocked(
 /** Hold Right-Option, speak, then release to insert local transcription in the focused pane. */
 export function useDictation(): void {
   useEffect(() => {
+    if (window.api.platform === 'win32') return
     let recorder: Recorder | null = null
     let holding = false
     let aborted = false

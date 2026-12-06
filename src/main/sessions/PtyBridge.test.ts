@@ -25,12 +25,13 @@ afterEach(async () => {
 })
 
 function uniqueName(tag: string): string {
-  const n = `vibechemy_selfheal_${tag}_${process.pid}_${Math.random().toString(36).slice(2, 8)}`
+  const n = `mc_selfheal_${tag}_${process.pid}_${Math.random().toString(36).slice(2, 8)}`
   names.push(n)
   return n
 }
 
-describe('PtyBridge self-heal (integration, real tmux)', () => {
+// Needs a scratch tmux server.
+describe.skipIf(process.platform === 'win32')('PtyBridge self-heal (integration, real tmux)', () => {
   it('re-attaches when the attach client dies involuntarily but the tmux session is alive', async () => {
     const name = uniqueName('heal')
     await newDetachedSession(name, tmpdir(), "sh -c 'while true; do echo TICK; sleep 1; done'")
@@ -43,7 +44,7 @@ describe('PtyBridge self-heal (integration, real tmux)', () => {
     await wait(600)
     expect(await countClients(name)).toBe(1)
 
-    // Simulate an INVOLUNTARY client death (the self-heal trigger): tmux drops our client,
+    // Simulate an INVOLUNTARY client death (the reported bug's trigger): tmux drops our client,
     // but the SESSION stays alive. PtyBridge did NOT call detach(), so this is not deliberate.
     await pexec('tmux', ['-L', tmuxSocket(), 'detach-client', '-s', name])
     await wait(300)

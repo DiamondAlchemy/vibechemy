@@ -1,0 +1,13 @@
+diff --git a/node_modules/node-pty/src/unix/pty.cc b/node_modules/node-pty/src/unix/pty.cc
+index 3b7d3dc..8e8d26a 100644
+--- a/node_modules/node-pty/src/unix/pty.cc
++++ b/node_modules/node-pty/src/unix/pty.cc
+@@ -855,7 +855,7 @@ done:
+     close(slave);
+   }
+ 
+-  for (size_t i = 0; i <= count; i++) {
++  for (size_t i = 0; i <= count && i < 3; i++) {
+     close(low_fds[i]);
+   }
+ }

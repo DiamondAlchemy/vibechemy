@@ -254,7 +254,12 @@ export function Settings({
     }
   }
 
-  const renderVoice = (): React.JSX.Element => (
+  const renderVoice = (): React.JSX.Element => api.platform === 'win32' ? (
+    <section className="settings-section" data-settings-section="voice">
+      <div className="settings-label">On-device dictation</div>
+      <div className="settings-desc">On-device dictation is unavailable on Windows.</div>
+    </section>
+  ) : (
     <section className="settings-section" data-settings-section="voice">
       <div className="settings-label">On-device dictation</div>
       <div className="settings-desc">

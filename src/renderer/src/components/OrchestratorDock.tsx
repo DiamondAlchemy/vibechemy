@@ -1,3 +1,5 @@
+import { folderBasename } from '@shared/filePath'
+import { sessionPaneLabel } from '@shared/sessions/paneLabel'
 import React, { useCallback, useEffect, useRef, useState } from 'react'
 import { api } from '../api'
 import { TerminalPane } from './TerminalPane'
@@ -33,6 +35,7 @@ export function OrchestratorDock({
   onSelectOrch,
   onCloseOrch,
   onSummon,
+  summonError,
   tombstones = [],
   presetLabel = (pid) => pid,
   onReviveTombstone = () => {},
@@ -47,6 +50,7 @@ export function OrchestratorDock({
   onSelectOrch: (id: string) => void
   onCloseOrch: (s: SessionRecord) => void
   onSummon: (presetId: string) => void
+  summonError: string | null
   tombstones?: Tombstone[] // unexpectedly-exited leads — revivable ⏻ tabs
   presetLabel?: (presetId: string) => string
   onReviveTombstone?: (id: string) => void
@@ -128,10 +132,10 @@ export function OrchestratorDock({
       !p.comingSoon &&
       !(hasClaudeAccounts && (p.id === 'orchestrator' || p.id === 'orchestrator-fable'))
   )
-  const tabLabel = (s: SessionRecord): string => presetById.get(s.presetId)?.name ?? s.presetId
+  const tabLabel = (s: SessionRecord): string => sessionPaneLabel(s, presetById.get(s.presetId)?.name ?? s.presetId)
   const tabColor = (s: SessionRecord): string => presetById.get(s.presetId)?.color ?? '#8b8b8b'
   // the working folder's basename — what disambiguates two closed "Claude" orchestras in the tray.
-  const folderName = (s: SessionRecord): string => s.cwd.split('/').filter(Boolean).pop() ?? s.cwd
+  const folderName = (s: SessionRecord): string => folderBasename(s.cwd) || s.cwd
 
   // Close the picker on an outside click.
   useEffect(() => {
@@ -193,6 +197,11 @@ export function OrchestratorDock({
         }
       }}
     >
+      {summonError && (
+        <div className="cmd-err" role="alert">
+          {summonError}
+        </div>
+      )}
       <div className="orch-bar">
         <div className="orch-tabs">
           {orchestrators.map((s) => {
@@ -240,11 +249,11 @@ export function OrchestratorDock({
             <button
               key={t.session.id}
               className={'orch-tab tomb' + (activeTomb?.session.id === t.session.id ? ' active' : '')}
-              title={`${presetLabel(t.session.presetId)} — exited, revivable`}
+              title={`${sessionPaneLabel(t.session, presetLabel(t.session.presetId))} — exited, revivable`}
               onClick={() => setTombTabId(t.session.id)}
             >
               <span className="sdot" style={{ background: 'var(--amber)' }} />
-              <span className="orch-tab-name">⏻ {presetLabel(t.session.presetId)}</span>
+              <span className="orch-tab-name">⏻ {sessionPaneLabel(t.session, presetLabel(t.session.presetId))}</span>
             </button>
           ))}
         </div>

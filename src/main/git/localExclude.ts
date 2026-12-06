@@ -25,7 +25,7 @@ export async function ensureExcluded(dir: string, patterns: string[]): Promise<v
   if (patterns.length === 0) return
   const run = writeChain.then(async () => {
     try {
-      const { stdout } = await pexec('git', ['-C', dir, 'rev-parse', '--git-common-dir'])
+      const { stdout } = await pexec('git', ['-C', dir, 'rev-parse', '--git-common-dir'], { windowsHide: true })
       const raw = stdout.trim()
       if (!raw) return
       const gitDir = isAbsolute(raw) ? raw : resolve(dir, raw)

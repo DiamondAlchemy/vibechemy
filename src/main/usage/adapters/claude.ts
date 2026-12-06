@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto'
 import type { UsageAdapter, UsageDeps } from '../types'
 import { parseClaudeUsage, type ClaudeUsageBody } from '../parsers'
 
@@ -13,6 +14,10 @@ const HEADERS = {
 export const CLAUDE_KEYCHAIN_SERVICE = 'Claude Code-credentials'
 export const CLAUDE_KEYCHAIN_OPT_IN_KEY = 'usage.claudeKeychain'
 
+export function profileKeychainService(dir: string): string {
+  return `${CLAUDE_KEYCHAIN_SERVICE}-${createHash('sha256').update(dir).digest('hex').slice(0, 8)}`
+}
+
 /** Read a Claude Code OAuth bearer from the macOS Keychain (authoritative on macOS when readable).
  *  Read-only, never persisted, never logged. `denied` distinguishes a BLOCKED read (the item's ACL
  *  only auto-allows the app that wrote it — another app's read needs the user's Always Allow) from
@@ -22,7 +27,7 @@ function readKeychainToken(
   service: string
 ): Promise<{ token: string | null; denied: boolean }> {
   return new Promise((resolve) => {
-    execFile('security', ['find-generic-password', '-s', service, '-w'], (err, stdout) => {
+    execFile('security', ['find-generic-password', '-s', service, '-w'], { windowsHide: true }, (err, stdout) => {
       if (err) {
         const code = (err as { code?: unknown }).code
         return resolve({ token: null, denied: code !== 44 })

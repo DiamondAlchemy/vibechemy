@@ -113,7 +113,8 @@ export class UsageService {
       getSetting,
       readClaudeCredsFile,
       now,
-      ...depsOverride
+      ...depsOverride,
+      platform: depsOverride?.platform ?? process.platform
     }
     this.adapters = [
       claudeAdapter(),
@@ -158,6 +159,8 @@ export class UsageService {
 
   private async row(a: UsageAdapter): Promise<UsageRow> {
     const base = { id: a.id, label: a.label, burnId: a.burnId }
+    if (this.deps.platform === 'win32' && (a.id === 'claude-code' || a.id === 'antigravity'))
+      return { ...base, available: false, error: 'This usage source requires the macOS Keychain.', remaining: null }
     if (!a.available) return { ...base, available: false, error: null, remaining: null }
     if (a.gated && !a.gated(this.deps))
       return { ...base, available: false, needsOptIn: true, optInKey: a.optInKey, error: null, remaining: null }

@@ -3,23 +3,23 @@ import { buildSelect } from './query'
 
 describe('buildSelect', () => {
   it('emits no WHERE when there are no parts', () => {
-    const { sql, args } = buildSelect('knowledge', [], 'updated_at DESC')
-    expect(sql).toBe('SELECT * FROM knowledge ORDER BY updated_at DESC')
+    const { sql, args } = buildSelect('ideas', [], 'updated_at DESC')
+    expect(sql).toBe('SELECT * FROM ideas ORDER BY updated_at DESC')
     expect(sql).not.toContain('WHERE')
     expect(args).toEqual([])
   })
 
   it('joins parts with AND and collects args in order', () => {
     const { sql, args } = buildSelect(
-      'knowledge',
+      'ideas',
       [
         { clause: 'project_id IS ?', arg: 'p1' },
-        { clause: 'status = ?', arg: 'open' }
+        { clause: 'stage = ?', arg: 'inbox' }
       ],
       'updated_at DESC'
     )
-    expect(sql).toBe('SELECT * FROM knowledge WHERE project_id IS ? AND status = ? ORDER BY updated_at DESC')
-    expect(args).toEqual(['p1', 'open'])
+    expect(sql).toBe('SELECT * FROM ideas WHERE project_id IS ? AND stage = ? ORDER BY updated_at DESC')
+    expect(args).toEqual(['p1', 'inbox'])
   })
 
   it('skips null and false parts, keeps a null arg (the project_id IS ? scoping case)', () => {

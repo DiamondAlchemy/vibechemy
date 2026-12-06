@@ -112,3 +112,16 @@ describe('waitForPaneStable', () => {
     expect(n).toBe(3) // did NOT run to the 60s deadline
   })
 })
+
+it('does not accept a quiet banner until the composer predicate succeeds', async () => {
+  const h = harness(['banner', 'banner', 'banner', '❯ ', '❯ '])
+  await waitForPaneStable('s', { ...h, ready: (snapshot) => snapshot.startsWith('❯') })
+  expect(h.captures).toBe(5)
+})
+
+it('keeps the best-effort deadline when the composer never appears', async () => {
+  const h = harness(['banner'])
+  await waitForPaneStable('s', { ...h, ready: () => false, floorMs: 0, maxWaitMs: 1000, pollMs: 250 })
+  expect(h.now()).toBe(1000)
+  expect(h.captures).toBe(4)
+})

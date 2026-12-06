@@ -6,9 +6,10 @@ const USAGE_URL = 'https://api.kimi.com/coding/v1/usages'
 // a 401 that survives a forced refresh. Other HTTP statuses stay verbatim (genuinely unexpected).
 const EXPIRED_MSG = 'Kimi token expired — open a Kimi pane or run: kimi login'
 
-function refreshKimiCredential(d: UsageDeps): Promise<void> {
+async function refreshKimiCredential(d: UsageDeps): Promise<void> {
+  const executable = await d.kimiBin()
   return new Promise((resolve, reject) => {
-    d.execFile(d.kimiBin(), ['provider', 'list', '--json'], { timeout: 12_000 }, (error) => {
+    d.execFile(executable, ['provider', 'list', '--json'], { timeout: 12_000, windowsHide: true }, (error) => {
       if (error) reject(error)
       else resolve()
     })

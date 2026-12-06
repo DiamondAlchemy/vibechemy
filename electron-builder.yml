@@ -1,21 +1,13 @@
 appId: com.vibechemy.app
 productName: Vibechemy
+afterPack: build/afterPack.js
 directories:
   buildResources: build
   # Keep packaging output outside the source tree.
   output: /tmp/vibechemy-dist
-files:
-  - '!**/.vscode/*'
-  - '!src/*'
-  - '!launcher/**'
-  - '!.github/**'
-  - '!electron.vite.config.{js,ts,mjs,cjs}'
-  - '!{.eslintcache,eslint.config.mjs,.prettierignore,.prettierrc.yaml,dev-app-update.yml,CHANGELOG.md,README.md}'
-  - '!{.env,.env.*,.npmrc,pnpm-lock.yaml}'
-  - '!{tsconfig.json,tsconfig.node.json,tsconfig.web.json}'
-extraResources:
-  - from: scripts/fetch-parakeet.sh
-    to: scripts/fetch-parakeet.sh
+# Platform-specific files blocks below (instead of top-level files + per-platform
+# overrides): electron-builder 26 creates a separate FileMatcher per block and
+# prepends **/* to any ignore-only matcher, which would defeat top-level excludes.
 asarUnpack:
   - resources/**
   - node_modules/better-sqlite3/**
@@ -26,25 +18,73 @@ asarUnpack:
   - node_modules/sherpa-onnx-darwin-arm64/**
 win:
   executableName: vibechemy
+  # Suppress resources/app-update.yml and latest.yml on Windows (including direct
+  # `electron-builder --win`), leaving top-level `publish:` and macOS/Linux untouched.
+  publish: null
+  # Skip rcedit + signing on Windows: app-builder's rcedit downloads winCodeSign,
+  # whose 7z archive contains macOS dylib symlinks that fail to extract without
+  # symlink privileges. ElectronFramework still renames electron.exe and writes
+  # ASAR integrity via pure-JS resedit; build/afterPack.js embeds icon + version info.
+  signAndEditExecutable: false
+  # Allowlist: only what the app loads at run time enters app.asar. electron-builder
+  # adds the production node_modules itself, filtered by the '!' entries below only.
+  files:
+    - out/**
+    - resources/**
+    - package.json
+    - '!**/.vscode/*'
+    # Windows has no compiler and runs on node-pty's bundled ConPTY prebuild;
+    # keep only prebuilds/win32-${arch} and drop other platforms/architectures.
+    - '!node_modules/node-pty/prebuilds/!(win32-${arch})'
+    - '!node_modules/node-pty/prebuilds/!(win32-${arch})/**'
+    # Voice packages (sherpa-onnx-*) are macOS arm64 only; ParakeetAsr degrades
+    # cleanly without them.
+    - '!node_modules/sherpa-onnx-*'
+    - '!node_modules/sherpa-onnx-*/**'
 nsis:
   artifactName: ${name}-${version}-setup.${ext}
   shortcutName: ${productName}
   uninstallDisplayName: ${productName}
-  createDesktopShortcut: always
+  include: build/installer.nsh
+  oneClick: false
+  perMachine: false
+  allowElevation: false
+  allowToChangeInstallationDirectory: false
+  packElevateHelper: false
+  createDesktopShortcut: true
+  runAfterFinish: true
 mac:
   # zip is required alongside dmg: electron-updater's macOS feed updates from the zip.
   target:
     - dmg
     - zip
   artifactName: ${name}-${version}-${arch}.${ext}
+  files:
+    - out/**
+    - resources/**
+    - package.json
+    - '!**/.vscode/*'
+    # node-pty loads build/Release (compiled from the patched source) before its
+    # bundled prebuilds; shipping no prebuilds makes a missing build a loud load
+    # failure instead of a silent fallback to the unpatched binary.
+    - '!node_modules/node-pty/prebuilds/**'
+  extraResources:
+    - from: scripts/fetch-parakeet.sh
+      to: scripts/fetch-parakeet.sh
   extendInfo:
-    - NSMicrophoneUsageDescription: Vibechemy uses the microphone for optional on-device push-to-talk dictation.
-    - NSDocumentsFolderUsageDescription: Application requests access to the user's Documents folder.
-    - NSDownloadsFolderUsageDescription: Application requests access to the user's Downloads folder.
+    NSMicrophoneUsageDescription: Vibechemy uses the microphone for optional on-device push-to-talk dictation.
+    NSDocumentsFolderUsageDescription: Application requests access to the user's Documents folder.
+    NSDownloadsFolderUsageDescription: Application requests access to the user's Downloads folder.
   notarize: false
 dmg:
   artifactName: ${name}-${version}-${arch}.${ext}
 linux:
+  files:
+    - out/**
+    - resources/**
+    - package.json
+    - '!**/.vscode/*'
+    - '!node_modules/node-pty/prebuilds/**'
   target:
     - AppImage
     - snap

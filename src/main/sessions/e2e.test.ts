@@ -20,7 +20,8 @@ afterEach(async () => {
   tmuxName = null
 })
 
-describe('end-to-end: spawn -> attach -> stream -> reattach', () => {
+// Streams a real tmux session through a PTY.
+describe.skipIf(process.platform === 'win32')('end-to-end: spawn -> attach -> stream -> reattach', { timeout: 12_000 }, () => {
   it('streams spawned output through PtyBridge and reattaches after a simulated restart', async () => {
     const dbFile = `${tmpdir()}/mc-e2e-${process.pid}.sqlite`
 

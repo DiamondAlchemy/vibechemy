@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest'
-import { parseMacFeed, pickZipAsset, assetUrl } from './lib.mjs'
+import { parseMacFeed, pickZipAsset, assetUrl, unsupportedPlatformMessage, RELEASES_URL } from './lib.mjs'
 
 const FEED = `version: 1.0.0
 files:
@@ -64,5 +64,41 @@ describe('assetUrl', () => {
     expect(assetUrl(release, 'nope.zip')).toBeNull()
     expect(assetUrl({}, 'latest-mac.yml')).toBeNull()
     expect(assetUrl(null, 'latest-mac.yml')).toBeNull()
+  })
+})
+
+describe('unsupportedPlatformMessage', () => {
+  it('returns null on macOS arm64 so the macOS launcher flow runs unchanged', () => {
+    expect(unsupportedPlatformMessage('darwin', 'arm64')).toBeNull()
+  })
+
+  it('points Windows x64 users to vibechemy-<version>-setup.exe on GitHub releases from 1.1.0 on and source', () => {
+    const msg = unsupportedPlatformMessage('win32', 'x64')
+    expect(msg).not.toBeNull()
+    expect(msg).toContain('Windows 11 x64 PC')
+    expect(msg).toContain('your Node reports x64')
+    expect(msg).toContain('vibechemy-<version>-setup.exe')
+    expect(msg).toContain('1.1.0')
+    expect(msg).toContain(RELEASES_URL)
+    expect(msg).toMatch(/from source/i)
+    expect(msg).not.toContain('vibechemy-1.1.0-setup.exe')
+  })
+
+  it('tells non-x64 Windows Node processes the setup requires a Windows 11 x64 PC and names Node arch', () => {
+    for (const arch of ['arm64', 'ia32']) {
+      const msg = unsupportedPlatformMessage('win32', arch)
+      expect(msg).not.toBeNull()
+      expect(msg).toContain('Windows 11 x64 PC')
+      expect(msg).toContain(`your Node reports ${arch}`)
+      expect(msg).toMatch(/not supported/i)
+      expect(msg).not.toContain('vibechemy-<version>-setup.exe')
+    }
+  })
+
+  it('reports unsupported macOS arch and Linux clearly', () => {
+    expect(unsupportedPlatformMessage('darwin', 'x64')).toContain('x64')
+    const linuxMsg = unsupportedPlatformMessage('linux', 'x64')
+    expect(linuxMsg).toContain('macOS (Apple Silicon)')
+    expect(linuxMsg).toContain(RELEASES_URL)
   })
 })

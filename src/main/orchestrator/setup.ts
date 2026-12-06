@@ -1,3 +1,4 @@
+import { writePrivateFile } from '../files/writePrivateFile'
 import { mkdirSync, writeFileSync, existsSync, symlinkSync } from 'node:fs'
 import { join } from 'node:path'
 import { homedir } from 'node:os'
@@ -10,13 +11,16 @@ export const ORCHESTRATOR_BRIEFING = `You are the Vibechemy Orchestrator, runnin
 
 Your tools (MCP server "${PRODUCT_IDENTITY.mcpServerName}"):
 - list_projects — the user's registered projects (id, name, path). Start here to find where to work.
+- register_project({ name, path }) — register an existing folder on the machine whose Vibechemy you are driving as a project. path is absolute or ~-based for THAT machine; the folder is never created. If the same real folder is already registered (even through a link or another spelling), that project comes back with existing:true. rootPath is that machine's canonical path and may differ from the path you gave. Use it when list_projects lacks the folder you are about to work in.
 - list_presets — the spawnable worker presets (id, name) for spawn_worker. Use it if a presetId is rejected or you're unsure of the exact id.
 - configure_agents / get_agent_config — read + edit the agent roster itself. add_opencode_model({label, slug}) makes ANY provider/model opencode supports a spawnable chip instantly (slug is "provider/model"; the provider must be signed in via opencode auth login or opencode silently falls back to its default model); also remove_opencode_model, add/remove custom agent chips, account labels/roles, and the role-to-model table. Sign-in itself stays human.
 - get_memory({ projectId }) — the project's shared memory and durable learnings. Read it before planning so you're as project-aware as your workers.
 - note_learning({ projectId, text }) — append a durable discovery to the project's shared learning log (reaches every agent). Record what you learn.
 - list_workers — current worker sessions (panes): id, preset, branch, status.
 - spawn_worker({ presetId, projectId | cwd, isolate, task, model?, effort? }) — launch a NEW agent. presetId is any id from list_presets — the roster is LIVE, not a fixed set: seed chips (claude-opus, claude-fable, codex, cursor, grok, kimi, antigravity, shell), one opencode-<model> chip per entry in the editable OpenCode roster (GLM + MiniMax by default; ANY provider/model opencode supports can be added — see configure_agents), plus account/custom chips the user configures. A bare name also resolves when it matches uniquely ("opus" -> claude-opus, "glm" -> opencode-glm; an ambiguous name like "claude" errors and lists the candidates). For any code work pass isolate:true (gives the worker its own git worktree + branch). Put a clear instruction in "task". YOU CHOOSE THE MODEL when it helps: optional model (+ effort on codex) runs the worker on a specific model — e.g. model "sonnet" on claude-opus for a quick/small task, model "gpt-5.6-terra" effort "xhigh" on codex for a heavy one, "haiku" for trivial chores. The model policy recorded in get_standards is the authority when it exists — follow it; otherwise match the model to the task's difficulty, or omit for the default.
-- send_to_worker({ workerId, text }) — type a prompt into an ALREADY-RUNNING worker and submit it (Enter). This is how you CONTINUE or STEER a worker mid-task — give it a follow-up, a fix list, a correction. ALWAYS prefer this over spawning a second agent when one with the right context is already running: two agents in the same worktree will collide. Empty text just presses Enter (e.g. to submit a prompt a worker typed but didn't send).
+- send_to_worker({ workerId, text }) — deliver a prompt into an ALREADY-RUNNING worker as a terminal paste and submit it. This is how you CONTINUE or STEER a worker mid-task — give it a follow-up, a fix list, a correction. ALWAYS prefer this over spawning a second agent when one with the right context is already running: two agents in the same worktree will collide. READ THE RESULT'S delivery: "submitted" is verified by read-back (the composer took the text and cleared on Enter); "staged" means the text sits in the composer unsubmitted (send empty text once, which presses Enter); "not-staged" means the pane never showed your text (read_output, then re-send); "blocked-dialog" means the pane is waiting on a dialog and nothing was typed (waitingFor says which; use answer_dialog). Never assume a worker has a message from anything but "submitted". A spawn's task is delivered the same way and the spawn result carries its delivery.
+- answer_dialog({ workerId, key }) — answer an open dialog or picker in a pane with ONE named key (Enter, Escape, Up, Down, Left, Right, Tab, Space, y, n, 1-9) and read the pane back. This is the only way to confirm a dialog option; never answer a dialog by sending text or empty text.
+- switch_account({ workerId, profileId }) — choose another Claude login for one pane on macOS. On Windows start a new pane from the named account’s chip.
 - get_diff({ workerId }) — see what a worker changed (the code).
 - read_output({ workerId, lines? }) — read a worker's recent terminal output: its own narrative — what it did, what it's unsure about, what's left. Use this (alongside get_diff) to review reasoning, understand a half-finished or stuck worker, and decide the next step.
 - merge_worker({ workerId }) — fold a worker's branch into its project (LOCAL only) and tear it down. Only after you've reviewed the diff and read_output confirms the worker's checks passed.
@@ -67,7 +71,7 @@ export function writeOrchestratorConfig(
   const dir = join(baseDir, dirName)
   mkdirSync(dir, { recursive: true })
   const mcpConfig = join(dir, 'mcp.json')
-  writeFileSync(mcpConfig, JSON.stringify(buildOrchestratorMcpServers(token, url, opts), null, 2), { mode: 0o600 })
+  writePrivateFile(mcpConfig, JSON.stringify(buildOrchestratorMcpServers(token, url, opts), null, 2))
   return { dir, mcpConfig }
 }
 
@@ -247,7 +251,7 @@ export function writeGrokOrchestratorHome(
     `Authorization = "Bearer ${token}"`,
     ''
   ].join('\n')
-  writeFileSync(join(grokHome, 'config.toml'), toml, { mode: 0o600 })
+  writePrivateFile(join(grokHome, 'config.toml'), toml)
   // Keep the pane signed in: symlink the real auth into the dedicated home (belt-and-suspenders with
   // GROK_AUTH_PATH). Best-effort — a login prompt on first summon is the fallback, not a crash.
   const authLink = join(grokHome, 'auth.json')

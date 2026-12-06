@@ -1,0 +1,11 @@
+# One byte layout on every platform. Git for Windows converts text files to CRLF on checkout by
+# default; the test fixtures captured from real terminals, the dependency patch and the installer
+# script are read byte for byte, so the working tree keeps LF everywhere.
+* text=auto eol=lf
+*.png binary
+*.ico binary
+*.icns binary
+*.jpg binary
+*.gif binary
+*.webp binary
+*.woff2 binary

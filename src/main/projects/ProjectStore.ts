@@ -21,9 +21,25 @@ export class ProjectStore {
   listProjects(): Project[] {
     return this.db
       .prepare(
-        'SELECT id,name,root_path as rootPath,created_at as createdAt,updated_at as updatedAt FROM projects ORDER BY created_at'
+        // sort_order first when set; NULLs keep creation order behind them, so an install that
+        // has never been reordered looks identical to before.
+        'SELECT id,name,root_path as rootPath,created_at as createdAt,updated_at as updatedAt FROM projects ' +
+          'ORDER BY sort_order IS NULL, sort_order, created_at'
       )
       .all() as Project[]
+  }
+
+  /**
+   * Persist an operator-chosen order. `ids` is the full list, top to bottom; anything omitted
+   * (a workspace deleted in another window mid-drag) keeps its old value rather than being
+   * renumbered against a list it was not part of. One transaction so a crash can never leave
+   * half the list renumbered — which would scramble the order instead of just not saving it.
+   */
+  reorderProjects(ids: string[]): void {
+    const stmt = this.db.prepare('UPDATE projects SET sort_order=? WHERE id=?')
+    this.db.transaction((ordered: string[]) => {
+      ordered.forEach((id, index) => stmt.run(index, id))
+    })(ids)
   }
 
   getProject(id: string): Project | undefined {

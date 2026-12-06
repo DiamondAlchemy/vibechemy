@@ -1,3 +1,11 @@
+import { LoginRosterCache } from '@shared/sessions/loginRoster'
+import { execFile as accountExecFile } from 'node:child_process'
+import { createClaudeProfileStatusReader } from './agents/ClaudeProfileStatus'
+import { CLAUDE_KEYCHAIN_SERVICE, profileKeychainService } from './usage/adapters/claude'
+import { homedir } from 'node:os'
+import { ClaudeLoginWatch } from './sessions/claudeAccount'
+import { ClaudeIdentityService } from './sessions/ClaudeIdentityService'
+import { claudeLoginConfigFile, claudeProfileSignIn, prepareClaudeProfile, trustClaudeFolder } from './presets/claudeProfileConfig'
 import { app, BrowserWindow, dialog, Menu, Notification, screen, session, shell } from 'electron'
 import { join } from 'node:path'
 import { electronApp, is, optimizer } from '@electron-toolkit/utils'
@@ -13,7 +21,15 @@ import { ActivityLog } from './activity/ActivityLog'
 import { ArtifactsService, ARTIFACTS_DIR_KEY } from './artifacts/ArtifactsService'
 import { ShareService } from './artifacts/ShareService'
 import { createBootLogger } from './boot/bootLog'
-import { resolveIdentity } from './boot/identity'
+import { wireSessionBackend } from './boot/sessionBackend'
+import { buildAppMenuTemplate } from './boot/appMenu'
+import { quitAndCloseAllPanes, type HostControl } from './boot/hostShutdown'
+import { chooseHostRecovery, HostRecoveryQuit } from './boot/hostRecovery'
+import { windowFrameOptions } from './boot/windowFrame'
+import { acquireDevInstanceLock, devInstanceLockAddress, devInstanceRefusal } from './boot/devInstanceLock'
+import { devPortRefusal, isLoopbackPortTaken } from './boot/devControlPort'
+import { resolveInstance } from './boot/instancePlan'
+import { allIdentities } from './boot/identity'
 import { repairPath } from './boot/pathRepair'
 import { ControlEventHub } from './control/ControlEventHub'
 import { ControlPlane } from './control/ControlPlane'
@@ -40,9 +56,9 @@ import { PresetRegistry } from './presets/PresetRegistry'
 import { presetsFromProfiles } from './presets/profilePresets'
 import { SEED_PRESETS } from './presets/seeds'
 import { ProjectStore } from './projects/ProjectStore'
-import { PtyBridge } from './sessions/PtyBridge'
+import { PtyBridge, type ViewerPtyFactory } from './sessions/PtyBridge'
 import { SessionManager } from './sessions/SessionManager'
-import { configureServer, hasTmux, setTmuxSocket } from './sessions/tmux'
+import { configureServer, hasTmux, setTmuxSocket, setSessionBackend } from './sessions/backend'
 import { SettingsStore } from './settings/SettingsStore'
 import { StandardsStore } from './standards/StandardsStore'
 import { seedStandards } from './standards/seed'
@@ -75,9 +91,7 @@ function createWindow(initialBounds?: Partial<Electron.Rectangle>): void {
     minWidth: 940,
     minHeight: 620,
     show: false,
-    autoHideMenuBar: true,
-    titleBarStyle: 'hiddenInset',
-    trafficLightPosition: { x: 14, y: 13 },
+    ...windowFrameOptions(process.platform),
     backgroundColor: '#000000',
     ...(process.platform === 'linux' ? { icon } : {}),
     // (macOS dev gets the real icon via app.dock.setIcon below — packaged builds use build/icon.icns)
@@ -105,7 +119,7 @@ function createWindow(initialBounds?: Partial<Electron.Rectangle>): void {
   }
 }
 
-const identity = resolveIdentity(app.isPackaged, process.env)
+const { identity, backend: backendKind } = resolveInstance(process.platform, app.isPackaged, process.env)
 app.setPath('userData', join(app.getPath('appData'), identity.userDataDirName))
 setTmuxSocket(identity.tmuxSocket)
 repairPath()
@@ -123,6 +137,23 @@ app.whenReady().then(async () => {
     return
   }
 
+  if (identity.isDev) {
+    const devLock = await acquireDevInstanceLock({
+      address: devInstanceLockAddress(process.platform),
+      backend: backendKind
+    })
+    const refusal = !devLock.ok
+      ? devInstanceRefusal(devLock, process.platform)
+      : (await isLoopbackPortTaken(identity.mcpPort))
+        ? devPortRefusal(identity.mcpPort, process.platform)
+        : null
+    if (refusal) {
+      dialog.showErrorBox(refusal.title, refusal.message)
+      app.quit()
+      return
+    }
+  }
+  // Must match electron-builder.yml appId for Windows taskbar/notification grouping.
   electronApp.setAppUserModelId('com.vibechemy.app')
   const bootLog = createBootLogger(join(app.getPath('userData'), 'boot.log'))
   bootLog({
@@ -133,32 +164,87 @@ app.whenReady().then(async () => {
     port: identity.mcpPort
   })
 
+  let hostControl: HostControl | undefined
+  let hostShutdownInFlight = false
+  const handleQuitAndCloseAllPanes = async (): Promise<void> => {
+    if (hostShutdownInFlight) return
+    hostShutdownInFlight = true
+    let keepLocked = false
+    try {
+      const result = await quitAndCloseAllPanes({
+        control: hostControl,
+        confirm: async (box) =>
+          (await (mainWindow ? dialog.showMessageBox(mainWindow, box) : dialog.showMessageBox(box))).response,
+        inform: async (box) => {
+          await (mainWindow ? dialog.showMessageBox(mainWindow, box) : dialog.showMessageBox(box))
+        },
+        showError: (title, body) => dialog.showErrorBox(title, body),
+        quit: () => app.quit()
+      })
+      keepLocked = result.outcome === 'quit'
+    } finally {
+      if (!keepLocked) hostShutdownInFlight = false
+    }
+  }
+
+  // Install an app menu with the standard Edit roles so copy/cut/paste/select-all (and undo/redo)
+  // are wired app-wide — including paste into the focused terminal's textarea and copy/paste in the
+  // command bar + inputs. Without an explicit Edit menu these shortcuts aren't reliably bound.
   // View is spelled out instead of the stock role because the stock viewMenu binds Cmd+= / Cmd+-
   // / Cmd+0 to Chromium PAGE zoom, which swallows those keys before the renderer sees them — and
   // the canvas semantic zoom (Overview/Default/Focus) owns them. Page-zooming a terminal cockpit
-  // is never wanted anyway.
-  const menuTemplate: Electron.MenuItemConstructorOptions[] = [
-    { role: 'editMenu' },
-    {
-      label: 'View',
-      submenu: [
-        { role: 'reload' },
-        { role: 'forceReload' },
-        { role: 'toggleDevTools' },
-        { type: 'separator' },
-        { role: 'togglefullscreen' }
-      ]
-    },
-    { role: 'windowMenu' }
-  ]
-  if (process.platform === 'darwin') menuTemplate.unshift({ role: 'appMenu' })
+  // is never wanted anyway. On the host backend only, File adds "Quit and Close All Panes...".
+  const menuTemplate = buildAppMenuTemplate({
+    platform: process.platform,
+    backendKind,
+    onQuitAndCloseAllPanes: () => {
+      void handleQuitAndCloseAllPanes()
+    }
+  })
   Menu.setApplicationMenu(Menu.buildFromTemplate(menuTemplate))
-  app.on('browser-window-created', (_event, window) => optimizer.watchWindowShortcuts(window))
+
+  app.on('browser-window-created', (_, window) => {
+    optimizer.watchWindowShortcuts(window)
+  })
+
+  let viewerFactory: ViewerPtyFactory | undefined
+  try {
+    viewerFactory = await wireSessionBackend({
+      kind: backendKind,
+      userDataDir: app.getPath('userData'),
+      mainDir: __dirname,
+      socket: identity.tmuxSocket,
+      setSessionBackend,
+      recoveryEnv: process.env,
+      log: bootLog,
+      onHostControl: (control) => {
+        hostControl = control
+      },
+      chooseRecovery: (refusal) =>
+        chooseHostRecovery(refusal, {
+          env: process.env,
+          logPath: join(app.getPath('userData'), 'session-host', 'host.log'),
+          ask: async (box) => (await dialog.showMessageBox(box)).response
+        })
+    })
+  } catch (error) {
+    if (!(error instanceof HostRecoveryQuit)) {
+      const reason = error instanceof Error ? error.message : String(error)
+      dialog.showErrorBox(
+        'Session host unavailable',
+        `Vibechemy could not connect to or start its terminal session host.\n\n${reason}\n\nRelaunch Vibechemy to retry.\n\nLog: ${join(app.getPath('userData'), 'session-host', 'host.log')}`
+      )
+    }
+    app.quit()
+    return
+  }
 
   if (!(await hasTmux())) {
     dialog.showErrorBox(
-      'tmux required',
-      'Vibechemy needs tmux to keep terminals alive.\n\nInstall it with:\n  brew install tmux\n\nThen relaunch.'
+      backendKind === 'host' ? 'Session host unavailable' : 'tmux required',
+      backendKind === 'host'
+        ? 'Vibechemy could not reach its terminal session host.\n\nRelaunch Vibechemy to restart it.'
+        : 'Vibechemy needs tmux to keep terminals alive.\n\nInstall it with:\n  brew install tmux\n\nThen relaunch.'
     )
     app.quit()
     return
@@ -173,12 +259,11 @@ app.whenReady().then(async () => {
       webPreferences.contextIsolation = true
     })
   })
-  // Default-deny permission prompts. The app renderer may use media for voice dictation and Live
-  // Mirror; embedded viewers stay locked out.
+  // Grant media access only to the app renderer on platforms with voice dictation.
   const isOwnRendererOrigin = (url: string): boolean =>
     url.startsWith('http://localhost:') || url.startsWith('http://127.0.0.1:') || url.startsWith('file://')
   session.defaultSession.setPermissionRequestHandler((contents, permission, callback) => {
-    if (permission === 'media' && contents.getType() !== 'webview' && isOwnRendererOrigin(contents.getURL())) {
+    if (process.platform !== 'win32' && permission === 'media' && contents.getType() !== 'webview' && isOwnRendererOrigin(contents.getURL())) {
       return callback(true)
     }
     callback(false)
@@ -204,8 +289,8 @@ app.whenReady().then(async () => {
     ? join(process.resourcesPath, 'scripts', 'fetch-parakeet.sh')
     : join(app.getAppPath(), 'scripts', 'fetch-parakeet.sh')
   const voice = new VoiceService(
-    new AsrRouter([{ engine: 'parakeet', provider: new ParakeetAsr() }]),
-    voiceInstallScript
+    new AsrRouter(process.platform === 'win32' ? [] : [{ engine: 'parakeet', provider: new ParakeetAsr() }]),
+    process.platform === 'win32' ? undefined : voiceInstallScript
   )
   // USAGE: per-agent remaining plan quota ("what's left on each plan"). Remaining-only — the
   // Keychain-reading adapters (Claude, Antigravity) stay behind their explicit opt-in settings.
@@ -290,7 +375,45 @@ app.whenReady().then(async () => {
 
   const context = new ContextProvider(undefined, standards, settings)
   const sessions = new SessionManager(db, presets, undefined, context, undefined, undefined, activity)
+  const loginWatch = new ClaudeLoginWatch()
+  sessions.profileBase = mcBaseDir
+  // Spawn capture reads the login watch (stat-fresh via current()) — one identity source for
+  // the badge stamp, the staleness IPC, and the change alarm.
+  sessions.validateClaudeAccount = (id) => {
+    if (id && !parseAgentProfiles(settings.get(PROFILES_KEY)).some((p) => p.id === id && p.agentId === 'claude'))
+      throw new Error('Unknown Claude profile')
+  }
+  sessions.prepareClaudeProfile = (id) => {
+    const profile = parseAgentProfiles(settings.get(PROFILES_KEY)).find((p) => p.id === id && p.agentId === 'claude')
+    if (!profile) return Promise.reject(new Error('Unknown Claude profile'))
+    return prepareClaudeProfile(mcBaseDir, id, { label: profile.label })
+  }
+  // Identity reads and trust writes for a login; on Windows a reserved device name is refused before any file call.
+  const claudeConfigFile = (id: string | null): string => claudeLoginConfigFile(mcBaseDir, homedir(), id)
+  const claudeIdentities = new ClaudeIdentityService(claudeConfigFile)
+  sessions.trustClaudeFolder = (id, cwd) => trustClaudeFolder(claudeConfigFile(id), cwd)
+  const switchLoginStatus = createClaudeProfileStatusReader(accountExecFile)
+  sessions.claudeLoginLabel = (id) =>
+    id ? (parseAgentProfiles(settings.get(PROFILES_KEY)).find((p) => p.id === id)?.label ?? id) : 'Default login'
+  sessions.claudeLoginStatus = async (id) =>
+    // Windows has no Keychain: an account's sign-in is a file, checked for existence only, and the default login is
+    // not looked up at all (no program is started).
+    process.platform === 'win32'
+      ? id
+        ? claudeProfileSignIn(mcBaseDir, id)
+        : 'unknown'
+      : (
+          await switchLoginStatus.read(
+            id ? profileKeychainService(join(mcBaseDir, 'profiles', id)) : CLAUDE_KEYCHAIN_SERVICE,
+            false
+          )
+        ).state
+  sessions.refreshClaudeIdentity = (id) => claudeIdentities.refresh(id)
+  sessions.accountIdentity = () => loginWatch.current()
+
+  const accountRoster = new LoginRosterCache(() => sessions.list())
   const notifyExit = (id: string): void => {
+    accountRoster.invalidate()
     const expected = sessions.wasDeliberate(id)
     const row = sessions.rowById(id)
     const event: SessionExitEvent = {
@@ -314,11 +437,19 @@ app.whenReady().then(async () => {
           if (died) notifyExit(sessionId)
         })
         .catch(() => {})
-    }
+    },
+    undefined,
+    undefined,
+    undefined,
+    viewerFactory
   )
+  sessions.onUnexpectedExit = notifyExit
   const merge = new MergeService(sessions, pty, activity)
   const worktrees = new WorktreeService(projects, sessions)
-  const notifySessions = (): void => bus.emit('sessions')
+  const notifySessions = (): void => {
+    accountRoster.invalidate()
+    bus.emit('sessions')
+  }
   const controlPlane = new ControlPlane(
     sessions,
     merge,
@@ -335,6 +466,12 @@ app.whenReady().then(async () => {
     (path) => mainWindow?.webContents.send(IPC.artifactOpen, { path })
   )
 
+  controlPlane.installProjectsNotifier(() => bus.emit('projects'))
+  controlPlane.installReservedFolders({
+    homeDir: app.getPath('home'),
+    dataDirs: allIdentities().map((i) => join(app.getPath('appData'), i.userDataDirName))
+  })
+
   registerIpc({
     presets,
     projects,
@@ -349,6 +486,10 @@ app.whenReady().then(async () => {
     artifacts,
     shares,
     control: controlPlane,
+    profileBase: mcBaseDir,
+    claudeLoginRoster: accountRoster,
+    claudeAccount: () => loginWatch.current(),
+    claudeIdentity: (id, after, unverified) => claudeIdentities.current(id, after, unverified),
     notifyExit,
     notifyProjects: () => bus.emit('projects'),
     notifySessions,

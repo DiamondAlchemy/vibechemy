@@ -1,5 +1,5 @@
-import { afterEach, describe, expect, it } from 'vitest'
-import { mkdtempSync, rmSync } from 'node:fs'
+import { afterEach, describe, expect, it, vi } from 'vitest'
+import { mkdtempSync, realpathSync, rmSync } from 'node:fs'
 import { createServer as createNetServer } from 'node:net'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -14,6 +14,7 @@ import { ProjectStore } from '../projects/ProjectStore'
 import { PtyBridge } from '../sessions/PtyBridge'
 import { Client } from '@modelcontextprotocol/sdk/client/index.js'
 import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/streamableHttp.js'
+import * as tmux from '../sessions/tmux'
 import { SessionManager } from '../sessions/SessionManager'
 import { SettingsStore } from '../settings/SettingsStore'
 import { startMcpServer, type McpHandle } from './server'
@@ -31,7 +32,11 @@ function fixture(): ControlPlane {
   roots.push(root)
   const db = openDatabase(join(root, 'server.sqlite'))
   databases.push(db)
-  const sessions = new SessionManager(db, PresetRegistry.from(presets))
+  const sessions = new SessionManager(db, PresetRegistry.from(presets), {
+    ...tmux,
+    listLiveSessions: async () => ({ ok: true, live: [] }),
+    listInputPanes: async () => ({ ok: true, live: [], activePids: new Map() })
+  })
   const merge = new MergeService(
     sessions,
     new PtyBridge(
@@ -80,6 +85,74 @@ afterEach(async () => {
 })
 
 describe('MCP control-plane server', () => {
+  it('round-trips dialog keys and rejects text before reaching the control plane', async () => {
+    const answerDialog = vi.fn(async () => ({ ok: true, pane: 'Next option' }))
+    handle = await startMcpServer({ cp: { answerDialog } as unknown as ControlPlane, token: 'fixture', port: 0 })
+    const client = new Client({ name: 'dialog-test', version: '0.0.0' })
+    await client.connect(
+      new StreamableHTTPClientTransport(new URL(handle.url), {
+        requestInit: { headers: { authorization: 'Bearer fixture' } }
+      })
+    )
+    try {
+      const response = await client.callTool({ name: 'answer_dialog', arguments: { workerId: 'w', key: '2' } })
+      expect(answerDialog).toHaveBeenCalledExactlyOnceWith('w', '2')
+      expect(JSON.parse((response.content as { text: string }[])[0].text)).toEqual({ ok: true, pane: 'Next option' })
+      const refused = await client.callTool({ name: 'answer_dialog', arguments: { workerId: 'w', key: 'Enter Down' } })
+      expect(refused.isError).toBe(true)
+      expect(answerDialog).toHaveBeenCalledOnce()
+    } finally {
+      await client.close()
+    }
+  })
+  it('passes one-pane account switches and interruption confirmation through the MCP transport', async () => {
+    const switchAccount = vi.fn(async () => ({ ok: true, sessionId: 'worker', conversationId: null, picker: true }))
+    handle = await startMcpServer({ cp: { switchAccount } as unknown as ControlPlane, token: 'fixture', port: 0 })
+    const client = new Client({ name: 'switch-test', version: '0.0.0' })
+    await client.connect(
+      new StreamableHTTPClientTransport(new URL(handle.url), {
+        requestInit: { headers: { authorization: 'Bearer fixture' } }
+      })
+    )
+    try {
+      const response = await client.callTool({
+        name: 'switch_account',
+        arguments: { workerId: 'worker', profileId: null, interruptConfirmed: true }
+      })
+      expect(switchAccount).toHaveBeenCalledWith('worker', null, true)
+      expect(JSON.parse((response.content as { text: string }[])[0].text)).toMatchObject({
+        ok: true,
+        sessionId: 'worker',
+        picker: true
+      })
+      await client.callTool({ name: 'switch_account', arguments: { workerId: 'worker', profileId: 'p2' } })
+      expect(switchAccount).toHaveBeenLastCalledWith('worker', 'p2', undefined)
+    } finally {
+      await client.close()
+    }
+  })
+  it('registers an existing folder once and explains an invalid path over MCP', async () => {
+    const cp = fixture()
+    const notify = vi.fn()
+    cp.installProjectsNotifier(notify)
+    handle = await startMcpServer({ cp, token: 'fixture', port: 0 })
+    const client = await connect(handle.url, 'fixture')
+    const folder = mkdtempSync(join(tmpdir(), 'register-project-'))
+    roots.push(folder)
+    const register = (path: string): ReturnType<Client['callTool']> => client.callTool({ name: 'register_project', arguments: { name: 'Fresh', path } })
+    try {
+      const created = JSON.parse(toolText(await register(folder)))
+      expect(created).toEqual({ id: expect.any(String), name: 'Fresh', rootPath: realpathSync.native(folder), existing: false })
+      expect(JSON.parse(toolText(await register(folder + '/')))).toEqual({ ...created, existing: true })
+      const refused = await register('relative/repo')
+      expect(refused.isError).toBe(true)
+      expect(toolText(refused)).toContain('Not an absolute path on this machine')
+      expect(notify).toHaveBeenCalledOnce()
+    } finally {
+      await client.close()
+    }
+  })
+
   it('rejects requests without the correct bearer token', async () => {
     handle = await startMcpServer({ cp: fixture(), token: 'sekret', port: 0 })
     const response = await fetch(handle.url, {
@@ -109,6 +182,14 @@ describe('MCP control-plane server', () => {
       },
       body: JSON.stringify({ jsonrpc: '2.0', method: 'tools/list', id: 1 })
     })
+    for (const method of ['GET', 'DELETE']) {
+      const stale = await fetch(handle.url, {
+        method,
+        headers: { authorization: 'Bearer sekret', accept: 'text/event-stream', 'mcp-session-id': 'stale' }
+      })
+      expect(stale.status).toBe(404)
+      expect(await stale.text()).toBe('Session not found')
+    }
     expect(response.status).toBe(404)
     expect(await response.json()).toEqual({
       jsonrpc: '2.0',
@@ -140,7 +221,12 @@ describe('MCP control-plane server', () => {
     handle = await startMcpServer({ cp: fixture(), token: 'sekret', port: 0 })
     const client = await connect(handle.url)
     const tools = await client.listTools()
+    expect(tools.tools.find((t) => t.name === 'spawn_worker')?.description).toContain(
+      'inspect that existing pane before retrying'
+    )
+    expect(tools.tools.find((t) => t.name === 'send_to_worker')?.description).toContain('blocked-dialog')
     expect(tools.tools.map((tool) => tool.name).sort()).toEqual([
+      'answer_dialog',
       'await_event',
       'configure_agents',
       'discard_worker',
@@ -161,14 +247,25 @@ describe('MCP control-plane server', () => {
       'note_learning',
       'open_artifact',
       'read_output',
+      'register_project',
       'search_knowledge',
       'send_to_worker',
       'set_task',
       'spawn_worker',
+      'switch_account',
       'update_outcome',
       'update_standard'
     ])
-    expect(toolText(await client.callTool({ name: 'list_workers', arguments: {} }))).toContain('w1')
+    const listed = await client.callTool({ name: 'list_workers', arguments: {} })
+    expect(listed.isError).not.toBe(true)
+    expect(JSON.parse(toolText(listed))).toEqual([])
+    const [, extra] = listed.content as { type: string; text: string }[]
+    expect(JSON.parse(extra.text)).toHaveProperty('headroom')
+    const sent = await client.callTool({ name: 'send_to_worker', arguments: { workerId: 'w1', text: 'hello' } })
+    expect(JSON.parse(toolText(sent))).toMatchObject({
+      ok: false,
+      message: expect.stringContaining('worker w1 is not running')
+    })
     await client.close()
   })
 

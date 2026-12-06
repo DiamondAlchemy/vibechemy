@@ -1,12 +1,8 @@
 /**
- * Wait until a pane's output stops changing — the signal that a freshly-spawned
- * CLI has finished rendering its banner and reached its input prompt. Heavy CLIs
- * (Claude Code with MCP auth + skills, or a personal agent with its briefing) take a variable
- * 4-10s; a fixed sleep can stage the prompt before the CLI is ready to submit it. Extracted from
- * SessionManager.scheduleOpeningPrompt
- * so the control plane's task injection shares the same readiness logic.
- * Best-effort by design: resolves (never throws) at maxWaitMs even if the pane
- * never stabilizes.
+ * Wait for a freshly spawned CLI to finish drawing before typing into it. Loading tools and
+ * rendering the banner can delay the input prompt, so a fixed sleep can leave the first task
+ * staged. Both session startup and the control plane use this check. It resolves at maxWaitMs even
+ * when the pane keeps changing.
  */
 export interface PaneStableOpts {
   capture: (name: string, lines?: number) => Promise<string>
@@ -18,6 +14,8 @@ export interface PaneStableOpts {
   /** Injectable for tests. Default: unref'd setTimeout (never keeps the app alive). */
   delay?: (ms: number) => Promise<void>
   now?: () => number
+  /** A quiet banner is not enough; the CLI must also have rendered its composer. */
+  ready?: (snapshot: string) => boolean
 }
 
 const defaultDelay = (ms: number): Promise<void> =>
@@ -26,10 +24,12 @@ const defaultDelay = (ms: number): Promise<void> =>
     if (typeof h.unref === 'function') h.unref()
   })
 
-/** Cheap "how much changed" between two pane snapshots: positional char mismatches + the length
+/**
+ * Cheap "how much changed" between two pane snapshots: positional char mismatches + the length
  *  delta. A spinner / blinking cursor / ticking clock flips a few chars (≤ tolerance) → reads as
  *  settled; active rendering or a scroll shifts many chars → stays unsettled. Replaces exact-equality,
- *  which a persistent animation can keep false forever and force the full 30s wait. */
+ *  which a persistent animation kept false forever, forcing the full 30s wait.
+ */
 export function paneCharDiff(a: string, b: string): number {
   const n = Math.min(a.length, b.length)
   let d = Math.abs(a.length - b.length)
@@ -64,7 +64,13 @@ export async function waitForPaneStable(name: string, opts: PaneStableOpts): Pro
     if (snap !== null) {
       // Settled once the snapshot barely changes poll-to-poll — small char-diff tolerates a spinner /
       // blinking cursor / clock without waiting the full deadline; real rendering keeps it unsettled.
-      if (snap.trim().length > 0 && prev.length > 0 && paneCharDiff(snap, prev) <= STABLE_DIFF_TOLERANCE) return
+      if (
+        snap.trim().length > 0 &&
+        prev.length > 0 &&
+        paneCharDiff(snap, prev) <= STABLE_DIFF_TOLERANCE &&
+        (!opts.ready || opts.ready(snap))
+      )
+        return
       prev = snap
     } else if (errors >= 3) {
       return // pane is gone (killed/never existed) — don't hold injection for the full deadline

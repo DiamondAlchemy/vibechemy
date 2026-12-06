@@ -1,6 +1,12 @@
+import type { SpawnFailureKind, Headroom } from './sessions/spawnFailure'
 import type { Project, Preset, SessionRecord } from './types'
 
 export const IPC = {
+  profileSignIn: 'profile:sign-in', // open a login pane for an account profile (bare CLI in its isolated creds dir)
+  profileRefreshIdentity: 'profile:refresh-identity',
+  profileSwitch: 'profile:switch', // relaunch this exact Claude pane on another login, preserving its role/conversation
+  profileStatus: 'profile:status', // tri-state account presence + optional opted-in tier; never tokens
+  accountClaude: 'account:claude', // current default-credential Claude login (identity only — badge staleness)
   sessionSpawn: 'session:spawn',
   sessionList: 'session:list',
   sessionListAll: 'session:list-all', // ALL projects' sessions (session:list with null = Scratch, NOT all)
@@ -18,6 +24,7 @@ export const IPC = {
   sessionResize: 'session:resize',
   sessionAttach: 'session:attach',
   sessionData: 'session:data',
+  sessionViewerFailed: 'session:viewer-failed', // main → renderer: a self-heal re-attach could not spawn a viewer
   sessionExit: 'session:exit',
   mcEvent: 'mc:event',
   presetList: 'preset:list',
@@ -60,6 +67,13 @@ export interface SessionDataMsg {
   /** Unique renderer viewer generation; stale attach clients can never write into a replacement xterm. */
   viewerId: string
 }
+
+/** Result of a viewer attach. On failure the pane shows `message` in place of a blank terminal. */
+export type AttachReply =
+  | { ok: true }
+  | { ok: false; kind: SpawnFailureKind; message: string; reason: string; headroom: Headroom | null }
+/** Pushed when main's self-heal re-attach fails for a viewer the renderer did not just ask for. */
+export type SessionViewerFailedMsg = Extract<AttachReply, { ok: false }> & { sessionId: string; viewerId: string }
 
 export interface SessionExitEvent {
   id: string

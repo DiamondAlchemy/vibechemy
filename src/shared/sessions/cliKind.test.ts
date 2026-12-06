@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest'
-import { isClaudeCli } from './cliKind'
+import { hasCliComposer, isClaudeCli } from './cliKind'
 
 describe('isClaudeCli', () => {
   it('matches plain and flagged claude commands', () => {
@@ -15,5 +15,22 @@ describe('isClaudeCli', () => {
     expect(isClaudeCli('gemini')).toBe(false)
     expect(isClaudeCli('echo claude')).toBe(false)
     expect(isClaudeCli('')).toBe(false)
+  })
+})
+
+describe('hasCliComposer', () => {
+  it.each(['claude', '/bin/claude --model opus'])('requires a Claude composer for %s', (command) => {
+    expect(hasCliComposer(command, 'Claude Code ready')).toBe(false)
+    expect(hasCliComposer(command, 'banner says ❯ but is still booting')).toBe(false)
+    expect(hasCliComposer(command, 'banner\n❯ ')).toBe(true)
+    expect(hasCliComposer(command, 'banner\n│ > ')).toBe(true)
+  })
+  it.each(['codex', '/usr/bin/codex'])('requires a Codex composer for %s', (command) => {
+    expect(hasCliComposer(command, 'banner\n❯ ')).toBe(false)
+    expect(hasCliComposer(command, 'banner\n  › ')).toBe(true)
+  })
+  it('leaves other CLI readiness best-effort', () => {
+    expect(hasCliComposer('opencode', '')).toBe(true)
+    expect(hasCliComposer('sh', '$ ')).toBe(true)
   })
 })

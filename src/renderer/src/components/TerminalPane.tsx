@@ -1,3 +1,6 @@
+import { shortHome } from '@shared/filePath'
+import { sessionPaneLabel } from '@shared/sessions/paneLabel'
+import { attachViewerSafely, runFreshViewerResize } from '@shared/terminal/viewerAttach'
 import React, { useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from 'react'
 import { createPortal } from 'react-dom'
 import { Terminal, type ITerminalOptions } from '@xterm/xterm'
@@ -11,8 +14,6 @@ import { dictationAmplitude, dictationStore, type DictationPhase } from '../dict
 import { SettledResizeCoordinator } from '@shared/terminal/settledResize'
 import type { SessionRecord } from '@shared/types'
 import { panePresetMeta } from '../presetMeta'
-
-const shortHome = (p: string): string => p.replace(/^\/Users\/[^/]+/, '~')
 
 // The terminal's colors are a LIVE theme from the PaneTheme catalog (paneTheme.ts) keyed by the
 // pane's stored token. allowTransparency is CONSTRUCTOR-ONLY in xterm, so every terminal is built
@@ -62,6 +63,8 @@ export function TerminalPane({
   const [palettePos, setPalettePos] = useState<{ top: number; left: number } | null>(null)
   const swatchRef = useRef<HTMLButtonElement>(null)
   const paletteElRef = useRef<HTMLDivElement>(null)
+  const [attachError, setAttachError] = useState<{ message: string; top: number } | null>(null)
+  const retryAttachRef = useRef<() => void>(() => {})
   const [history, setHistory] = useState<string | null>(null) // null = closed; string = scrollback shown
   // Mirror the overlay's open-state into a ref so the wheel handler (attached once on mount) can
   // open History on scroll-up over an alt-screen pane without re-subscribing on every toggle, and
@@ -109,7 +112,8 @@ export function TerminalPane({
   const transparentBackgroundOnMountRef = useRef(transparentBackground)
   const accentOnMountRef = useRef(accent)
 
-  const meta = panePresetMeta(session.presetId, presetLabel)
+  const presetMeta = panePresetMeta(session.presetId, presetLabel)
+  const meta = { ...presetMeta, label: sessionPaneLabel(session, presetMeta.label) }
   // Isolation + branch come straight from the persisted session fields (set at spawn).
   const isolated = !!session.branch
   const branch = session.branch ?? ''
@@ -271,6 +275,9 @@ export function TerminalPane({
     // or loses a context. (The anti-throttling switches in index.ts keep it painting steadily.)
 
     let attached = false
+    let attaching = false
+    let attachFailed = false
+    let syncSkipped = false // a sync arrived while the first attach was in flight — replay it after
     let lastCols = 0
     let lastRows = 0
     let raf = 0
@@ -279,28 +286,83 @@ export function TerminalPane({
     let activeViewerId: string | null = null
 
     const nextViewerId = (): string => crypto.randomUUID()
-    const attachViewer = (cols: number, rows: number): Promise<void> => {
+    const attachViewer = (cols: number, rows: number): ReturnType<typeof api.attach> => {
       const viewerId = nextViewerId()
       activeViewerId = viewerId
       return api.attach(session.id, cols, rows, viewerId)
     }
+    const showAttachFailure = (message: string): void => {
+      attachFailed = true
+      attached = false
+      activeViewerId = null
+      // A resize queued behind the failed one must not run: it would spawn another pty (an automatic
+      // retry, costing a slot under the node-pty leak) and could stream a live viewer under the overlay.
+      settledResize.clear()
+      console.warn(`[TerminalPane] viewer attach failed for ${session.id}: ${message}`)
+      // Measured here, not during render: the overlay covers the body only, so the header's ✕ stays usable.
+      setAttachError({ message, top: host.current?.offsetTop ?? 0 })
+    }
     const settledResize = new SettledResizeCoordinator(
-      async ({ cols, rows }) => {
+      async (size) => {
+        if (attachFailed || disposed) return // halted: only the operator's Retry re-attaches
         // Seal the old generation before asking main to detach. Main acknowledges the physical
         // client exit; only then do we clear xterm, size the empty grid, and create one fresh viewer.
+        // The geometry is committed only once that viewer is live; a failure shows in-pane.
         activeViewerId = null
-        await api.detach(session.id)
+        let restoreFocus = false
+        await runFreshViewerResize(size, {
+          detach: () => api.detach(session.id),
+          isDisposed: () => disposed,
+          prepare: ({ cols, rows }) => {
+            restoreFocus = !!host.current?.contains(document.activeElement)
+            term.reset()
+            term.resize(cols, rows)
+          },
+          attach: ({ cols, rows }) => attachViewer(cols, rows),
+          commit: ({ cols, rows }) => {
+            attached = true
+            lastCols = cols
+            lastRows = rows
+            if (restoreFocus) term.focus()
+          },
+          fail: (outcome) => showAttachFailure(outcome.message)
+        })
+      },
+      (error) => showAttachFailure(`resize re-attach failed: ${error instanceof Error ? error.message : String(error)}`)
+    )
+    const firstAttach = (cols: number, rows: number): void => {
+      attaching = true
+      void attachViewerSafely(() => attachViewer(cols, rows)).then((outcome) => {
+        attaching = false
         if (disposed) return
-        const restoreFocus = !!host.current?.contains(document.activeElement)
-        term.reset()
-        term.resize(cols, rows)
+        if (!outcome.ok) return showAttachFailure(outcome.message)
+        attached = true
         lastCols = cols
         lastRows = rows
-        await attachViewer(cols, rows)
-        if (!disposed && restoreFocus) term.focus()
-      },
-      (error) => console.error(`[TerminalPane] fresh viewer resize failed for ${session.id}:`, error)
-    )
+        term.focus() // focus once on first attach so a freshly-spawned pane is typeable
+        // The ResizeObserver will not fire again for a resize that landed mid-attach; replay it.
+        if (syncSkipped) {
+          syncSkipped = false
+          sync()
+        }
+      })
+    }
+    retryAttachRef.current = () => {
+      if (disposed || attaching) return
+      attachFailed = false
+      setAttachError(null)
+      // Detach first so the retry always spawns a FRESH viewer that repaints: were any client still
+      // held, main would reply ok for clients.has and nothing would redraw. attaching blocks a
+      // ResizeObserver sync from racing the detach.
+      attaching = true
+      void api
+        .detach(session.id)
+        .catch(() => {})
+        .then(() => {
+          attaching = false
+          if (!disposed) sync()
+        })
+    }
 
     // Only fit (a DOM mutation) when the proposed size actually changed — checking
     // proposeDimensions() first avoids the fit→reflow→observe→fit feedback loop.
@@ -309,13 +371,15 @@ export function TerminalPane({
       if (!el || el.clientWidth < 2 || el.clientHeight < 2) return
       const dims = fit.proposeDimensions()
       if (!dims || !isFinite(dims.cols) || !isFinite(dims.rows) || dims.cols < 1 || dims.rows < 1) return
+      if (attachFailed) return // a failed attach waits for the operator's Retry
+      if (attaching) {
+        syncSkipped = true
+        return
+      }
       if (!attached) {
         fit.fit()
-        void attachViewer(dims.cols, dims.rows)
-        attached = true
-        lastCols = dims.cols
-        lastRows = dims.rows
-        term.focus() // focus once on first attach so a freshly-spawned pane is typeable
+        term.reset() // a Retry after a failed resize re-attach starts from a clean grid
+        firstAttach(dims.cols, dims.rows)
       } else if (dims.cols !== lastCols || dims.rows !== lastRows) {
         if (freshViewerOnResize) {
           settledResize.request(dims)
@@ -330,6 +394,10 @@ export function TerminalPane({
 
     const offData = api.onData((msg) => {
       if (msg.sessionId === session.id && msg.viewerId === activeViewerId) term.write(msg.data)
+    })
+    // Main's self-heal re-attach failed for THIS viewer (nobody was awaiting it): surface it.
+    const offViewerFailed = api.onViewerFailed((msg) => {
+      if (msg.sessionId === session.id && msg.viewerId === activeViewerId) showAttachFailure(msg.message)
     })
     // Some text inputs deliver a whole phrase as one raw burst, which a CLI can re-wrap
     // character-by-character into visible corruption. Frame such bulk bursts as a
@@ -384,6 +452,8 @@ export function TerminalPane({
       // MRU pane once the unmount settles — otherwise Esc/typing silently dies on <body>.
       paneRegistry.unregister(session.id)
       offData()
+      offViewerFailed()
+      retryAttachRef.current = () => {}
       dispInput.dispose()
       ro.disconnect()
       void api.detach(session.id) // detach the pty viewer; tmux session survives for re-attach
@@ -836,6 +906,14 @@ export function TerminalPane({
         </span>
       </div>
       <div ref={host} className="pane-body" />
+      {attachError !== null && (
+        <div className="pane-attach-error" role="alert" style={{ top: attachError.top }}>
+          <span>{attachError.message}</span>
+          <button className="layout-btn" onClick={() => retryAttachRef.current()}>
+            ⟳ retry
+          </button>
+        </div>
+      )}
       {history !== null && (
         <div className="pane-history">
           <div className="pane-history-head">

@@ -1,0 +1,50 @@
+
+ ▐▛███▛█   Claude Code v2.1.300
+▝▜██████▀  Fable 5.1 with xhigh effort · Claude Max
+ ▝▝   ▝▝   /tmp/terminal-fixtures/workspace
+
+
+❯ PROBE 1 BRIEF. Reply with exactly one line: GOT first=<first word of line 1> items=<count of ITEM lines> last=<label of the last ITEM>. Do nothing else.
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+· Newspapering… (0s)
+                                                                                                                                                                                     ◉ xhigh · /effort
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+❯ 
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+  ⏵⏵ auto mode on (shift+tab to cycle) · esc to interrupt · ← for agents

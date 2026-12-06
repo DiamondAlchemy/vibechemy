@@ -1,9 +1,9 @@
 /**
- * Workers get a short, distinct callsign at spawn so the crew is immediately addressable by name;
- * leads stay unnamed until the operator assigns one.
+ * Workers receive short, phonetically distinct callsigns at spawn so voice commands can address
+ * them. Leads can be named explicitly.
  */
 const NAME_POOL = [
-  'Beacon',
+  'Chase',
   'Albert',
   'Ted',
   'Nova',

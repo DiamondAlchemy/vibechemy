@@ -1,29 +1,48 @@
 /**
- * Agent setup probing: asks THIS machine which agent CLIs exist and which are signed in.
- * Every probe runs through a LOGIN shell (`zsh -lc`) because the CLIs live in ~/.local/bin
- * and /opt/homebrew/bin — paths a GUI app's environment doesn't have.
+ * AgentSetupService probes installed agent CLIs and their sign-in status. On macOS and Linux a
+ * login shell supplies the PATH a GUI process can lack, including ~/.local/bin and
+ * /opt/homebrew/bin. Windows loads windowsAgentProbe.ts on demand and runs the resolved programs
+ * directly.
  *
- * Read-only by design: install/login ACTIONS are executed by the renderer in a visible
- * terminal pane (vendor's own flows) — this service never runs installers and never
- * reads credential contents, only existence.
+ * Install and sign-in actions run visibly in a terminal pane. The probe checks file existence
+ * without reading credential contents.
  */
+import type { Preset } from '@shared/types'
 import { execFile } from 'node:child_process'
 import { existsSync } from 'node:fs'
 import { homedir } from 'node:os'
-import { AGENT_CATALOG, type AgentStatus } from '../../shared/agents/catalog'
+import { agentCatalogFor, type AgentStatus } from '../../shared/agents/catalog'
+import type { WindowsProbeOptions } from './windowsAgentProbe'
 
 const expand = (p: string): string => (p.startsWith('~') ? p.replace('~', homedir()) : p)
 
 function loginShell(cmd: string, timeout: number): Promise<string | null> {
   return new Promise((resolve) => {
-    execFile('/bin/zsh', ['-lc', cmd], { timeout }, (err, stdout) => resolve(err ? null : String(stdout).trim()))
+    execFile('/bin/zsh', ['-lc', cmd], { timeout, windowsHide: true }, (err, stdout) =>
+      resolve(err ? null : String(stdout).trim())
+    )
   })
 }
 
+export interface AgentProbeOptions extends WindowsProbeOptions {
+  /** Which probe to run (default process.platform). */
+  platform?: NodeJS.Platform
+}
+
 export class AgentSetupService {
+  constructor(
+    private readonly livePresets: () => readonly Preset[],
+    private readonly options: AgentProbeOptions = {}
+  ) {}
+
   probeAll(): Promise<AgentStatus[]> {
+    if ((this.options.platform ?? process.platform) === 'win32') {
+      return import('./windowsAgentProbe').then((windows) =>
+        windows.probeWindowsFamilies(agentCatalogFor(this.livePresets()), this.options)
+      )
+    }
     return Promise.all(
-      AGENT_CATALOG.map(async (f): Promise<AgentStatus> => {
+      agentCatalogFor(this.livePresets()).map(async (f): Promise<AgentStatus> => {
         const binPath = await loginShell(`command -v ${f.bin}`, 5_000)
         const installed = !!binPath
         // Version is best-effort decoration — a hanging/quirky CLI must never wedge the card.
