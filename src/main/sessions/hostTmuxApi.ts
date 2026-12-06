@@ -196,10 +196,10 @@ export function createHostTmuxApi(client: HostApiClient, options: HostTmuxApiOpt
     await client.request({ op: 'release', name: target })
   }
 
-  async function paneIdentity(target: string): Promise<{ paneId: string; pid: number } | null> {
+  async function paneIdentity(target: string): ReturnType<TmuxApi['paneIdentity']> {
     const info = await findSession(target)
     if (!info) return null
-    return { paneId: `%${info.serial}`, pid: info.pid ?? 0 }
+    return { paneId: `%${info.serial}`, pid: info.pid }
   }
 
   async function paneStartCommand(paneId: string): Promise<string> {
