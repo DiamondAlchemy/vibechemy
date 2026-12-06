@@ -437,7 +437,8 @@ describe('SessionManager end-to-end on createHostTmuxApi (no tmux)', { timeout: 
     expect(await api.hasSession(row.tmuxName)).toBe(false)
     expect(await api.isPaneLive(row.tmuxName)).toBe(false)
     expect(manager.rowById(row.id)?.status).toBe('exited')
-    await waitFor(() => !pidAlive(ident!.pid), 'killed pid to exit')
+    expect(ident!.pid).not.toBeNull()
+    await waitFor(() => !pidAlive(ident!.pid!), 'killed pid to exit')
   })
 
   it('captures startup output and classifies failure when a program dies at startup', async () => {
@@ -621,6 +622,7 @@ describe('SessionManager end-to-end on createHostTmuxApi (no tmux)', { timeout: 
 
       const afterSwitch = await api.paneIdentity(row.tmuxName)
       expect(afterSwitch?.paneId).toBe(before!.paneId)
+      expect(afterSwitch?.pid).toBeGreaterThan(0)
       expect(afterSwitch?.pid).not.toBe(before!.pid)
 
       await waitFor(() => readStarts().length >= 2, 'second claude start')
@@ -655,6 +657,8 @@ describe('SessionManager end-to-end on createHostTmuxApi (no tmux)', { timeout: 
     const b = await m1.spawn('worker', dir, null)
     const pidA = (await api1.paneIdentity(a.tmuxName))!.pid
     const pidB = (await api1.paneIdentity(b.tmuxName))!.pid
+    expect(pidA).toBeGreaterThan(0)
+    expect(pidB).toBeGreaterThan(0)
 
     // Simulate app restart: disconnect the first client while the host server stays alive.
     client!.close()

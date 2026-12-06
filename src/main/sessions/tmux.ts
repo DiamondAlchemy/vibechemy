@@ -197,18 +197,27 @@ export async function newDetachedSession(
 ): Promise<void> {
   // A blocked bootstrap keeps the pane alive while configuration runs. The worker does not
   // start until retention is set, so even its very first output survives an immediate exit.
-  await pexec(
-    'tmux',
-    t(
-      'new-session',
-      '-d',
-      '-s',
-      name,
-      '-c',
-      cwd,
-      launchCommand(cwd, retainStartupOutput ? 'exec /bin/sleep 2147483647' : command)
-    )
+  const args = t(
+    'new-session',
+    '-d',
+    '-s',
+    name,
+    '-c',
+    cwd,
+    launchCommand(cwd, retainStartupOutput ? 'exec /bin/sleep 2147483647' : command)
   )
+  for (let retry = 0; ; retry++) {
+    try {
+      await pexec('tmux', args)
+      break
+    } catch (error) {
+      // On 3.6b and 3.8 a create can reach the old server as its last session exits. Only this
+      // ending diagnostic was observed for a create. Confirm the exact name before replaying the write.
+      if (retry === ENDING_RETRIES || !serverEnding(error)) throw error
+      if ((error as { stderr: string }).stderr.trim() !== 'server exited unexpectedly') throw error
+      if (await hasSession(`=${name}`)) break
+    }
+  }
   await configureServer()
   if (retainStartupOutput)
     await pexec(
@@ -238,16 +247,17 @@ export async function releaseStartupOutput(name: string): Promise<void> {
 }
 
 /** Bind a relaunch to the exact existing pane, never the session's mutable active-pane selection. */
-export async function paneIdentity(name: string): Promise<{ paneId: string; pid: number } | null> {
+export async function paneIdentity(name: string): Promise<{ paneId: string; pid: number | null } | null> {
   try {
-    const { stdout } = await readQuery(t('display-message', '-p', '-t', name, '#{pane_id} #{pane_pid}'), {
+    // 3.6b retains the PID of a dead pane. 3.8 keeps its ID but leaves the PID field empty.
+    const { stdout } = await readQuery(t('display-message', '-p', '-t', name, '#{pane_dead} #{pane_pid} #{pane_id}'), {
       timeout: 5000
     })
     const value = stdout.trim()
     if (!value && !(await hasSession(name))) return null
-    const match = value.match(/^(%\d+) (\d+)$/)
-    if (!match) throw new Error('Invalid tmux pane identity response')
-    return { paneId: match[1], pid: Number(match[2]) }
+    const match = value.match(/^([01]) ([1-9]\d*)? (%\d+)$/)
+    if (!match || (match[1] === '0' && !match[2])) throw new Error('Invalid tmux pane identity response')
+    return { paneId: match[3], pid: match[2] ? Number(match[2]) : null }
   } catch (error) {
     if (absent(error, true)) return null
     throw error
@@ -485,6 +495,14 @@ export type InputPaneCensus =
   | { ok: true; live: string[]; activePids: Map<string, number> }
   | { ok: false; error: string }
 
+function paneCensusRows(stdout: string): string[] {
+  const rows = stdout.split('\n').filter(Boolean)
+  // With zero sessions, list-panes exits 1 ("no current target") on 3.6b and 3.8.
+  // An empty success cannot confirm a roster and must reach the caller as a failed read.
+  if (rows.length === 0) throw new Error('Empty tmux list-panes response')
+  return rows
+}
+
 /** One census supplies both roster liveness and the active pane process for registry discovery. */
 export async function listInputPanes(): Promise<InputPaneCensus> {
   try {
@@ -494,9 +512,10 @@ export async function listInputPanes(): Promise<InputPaneCensus> {
     )
     const live = new Set<string>()
     const activePids = new Map<string, number>()
-    for (const line of stdout.split('\n').filter(Boolean)) {
-      const match = line.match(/^([01]) (\d+) ([01]) ([01]) (.+)$/)
-      if (!match) throw new Error('Invalid tmux input census response')
+    for (const line of paneCensusRows(stdout)) {
+      // A retained pane has a numeric PID in 3.6b and an empty PID in 3.8. Live rows require a PID.
+      const match = line.match(/^([01]) ([1-9]\d*)? ([01]) ([01]) (.+)$/)
+      if (!match || (match[1] === '0' && !match[2])) throw new Error('Invalid tmux input census response')
       if (match[1] === '1') continue
       live.add(match[5])
       if (match[3] === '1' && match[4] === '1') activePids.set(match[5], Number(match[2]))
@@ -514,7 +533,7 @@ export async function listLiveSessions(): Promise<LiveCensus> {
     // Non-UTF-8 tmux clients sanitize tabs to underscores. Use a printable status prefix so
     // a GUI/minimal environment cannot make live panes disappear from the durable roster.
     const { stdout } = await readQuery(t('list-panes', '-a', '-F', '#{pane_dead} #{session_name}'))
-    const lines = stdout.split('\n').filter(Boolean)
+    const lines = paneCensusRows(stdout)
     if (lines.some((line) => !/^[01] .+$/.test(line))) throw new Error('Invalid tmux census response')
     return { ok: true, live: [...new Set(lines.filter((line) => line.startsWith('0 ')).map((line) => line.slice(2)))] }
   } catch (error) {

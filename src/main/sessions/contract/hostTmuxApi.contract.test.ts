@@ -72,4 +72,7 @@ async function makeHostTmuxApiContractBackend(): Promise<ContractBackend> {
   })
 }
 
-defineSessionBackendContract('hostTmuxApi (session host)', makeHostTmuxApiContractBackend, { knownGaps })
+defineSessionBackendContract('hostTmuxApi (session host)', makeHostTmuxApiContractBackend, {
+  backend: 'host',
+  knownGaps
+})

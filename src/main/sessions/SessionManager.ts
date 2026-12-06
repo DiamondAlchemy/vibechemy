@@ -221,7 +221,7 @@ export class SessionManager {
     const row = this.rowById(workerId)
     if (!row || !isClaudeCli(this.panePreset(row)?.command ?? '')) return null
     const pane = await this.tmux.paneIdentity(row.tmuxName)
-    if (!pane) return { state: 'unknown', sessionId: null }
+    if (!pane || pane.pid === null) return { state: 'unknown', sessionId: null }
     const { state, sessionId, waitingFor, lastActivityAt, paneName } = await this.discoverClaudeConversation(
       row,
       pane.pid
@@ -666,7 +666,7 @@ export class SessionManager {
       if (targetLoginStatus === 'signed-out')
         return { ok: false, message: 'The target login is signed out. Sign in from Settings before switching.' }
       const pane = await this.tmux.paneIdentity(row.tmuxName)
-      if (!pane || !(await this.tmux.isPaneLive(pane.paneId)))
+      if (!pane || pane.pid === null || !(await this.tmux.isPaneLive(pane.paneId)))
         return { ok: false, message: 'This pane is no longer running' }
       const evidence = await this.discoverClaudeConversation(row, pane.pid)
       if (evidence.state !== 'idle' && !interruptConfirmed)

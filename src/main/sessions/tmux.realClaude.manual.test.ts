@@ -99,7 +99,8 @@ describe.skipIf(process.env.MC_REAL_CLAUDE !== '1')('real Claude prompt delivery
       })
       await delay(2500)
       const pane = await tmux.paneIdentity(label)
-      const input = await readClaudeSession(pane!.pid, config)
+      if (!pane || pane.pid === null) throw new Error('The busy Claude pane has no process')
+      const input = await readClaudeSession(pane.pid, config)
       if (input.state !== 'working') {
         const snapshot = await tmux.capturePane(label, 60)
         await fs.writeFile(join(dir, 'busy-blocked.txt'), snapshot)

@@ -124,6 +124,13 @@ describe('switch one Claude pane in place', () => {
     })
     expect(tmux.respawnPane).not.toHaveBeenCalled()
   })
+  it('refuses a switch on a retained pane with no PID', async () => {
+    const { manager, tmux } = fixture()
+    const row = await manager.spawn('profile-p1', tmpdir(), null)
+    tmux.paneIdentity.mockResolvedValue({ paneId: '%1', pid: null })
+    expect(await manager.switchAccount(row.id, 'p2')).toEqual({ ok: false, message: 'This pane is no longer running' })
+    expect(tmux.respawnPane).not.toHaveBeenCalled()
+  })
   it('records one successful account transition in the activity ledger', async () => {
     const { manager, db } = fixture()
     manager.claudeLoginLabel = (id) => (id === 'p1' ? 'Personal' : 'Work')

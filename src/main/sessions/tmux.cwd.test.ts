@@ -88,9 +88,10 @@ it('runs all tmux CLI calls from home and preserves timeout and buffer options',
   exec.mockImplementation((_file: string, args: string[], _options, callback) => {
     if (callback) return { stdin: { on: () => {}, end: () => callback(null) } }
     if (args.includes('Enter')) submitted = true
+    if (args.includes('#{pane_dead} #{session_name}')) return Promise.resolve({ stdout: '0 normal\n', stderr: '' })
     return Promise.resolve({
-      stdout: args.includes('#{pane_id} #{pane_pid}')
-        ? '%7 123'
+      stdout: args.includes('#{pane_dead} #{pane_pid} #{pane_id}')
+        ? '0 123 %7'
         : args.includes('#{pane_dead}')
           ? '0'
           : args.includes('capture-pane')
@@ -115,13 +116,13 @@ it('runs all tmux CLI calls from home and preserves timeout and buffer options',
   await tmux.capturePane('normal')
   await tmux.cancelCopyMode('normal')
   await tmux.listSessions()
-  await tmux.listLiveSessions()
+  expect(await tmux.listLiveSessions()).toEqual({ ok: true, live: ['normal'] })
   await tmux.killSession('normal')
   for (const [file, , options] of exec.mock.calls) {
     expect(file).toBe('tmux')
     expect(options).toMatchObject({ cwd: homedir() })
   }
-  expect(exec.mock.calls.find(([, args]) => args.includes('#{pane_id} #{pane_pid}'))?.[2]).toEqual({
+  expect(exec.mock.calls.find(([, args]) => args.includes('#{pane_dead} #{pane_pid} #{pane_id}'))?.[2]).toEqual({
     cwd: homedir(),
     timeout: 5000
   })

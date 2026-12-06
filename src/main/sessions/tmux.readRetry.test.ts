@@ -13,6 +13,7 @@ import {
   listInputPanes,
   listLiveSessions,
   listSessions,
+  newDetachedSession,
   paneIdentity,
   sendKey,
   setTmuxSocket
@@ -50,7 +51,7 @@ afterEach(() => vi.useRealTimers())
 const probes: [string, () => Promise<unknown>, string, unknown, unknown][] = [
   ['hasSession', () => hasSession('w'), '', true, false],
   ['isPaneLive', () => isPaneLive('w'), '0\n', true, false],
-  ['paneIdentity', () => paneIdentity('w'), '%3 412\n', { paneId: '%3', pid: 412 }, null],
+  ['paneIdentity', () => paneIdentity('w'), '0 412 %3\n', { paneId: '%3', pid: 412 }, null],
   ['listSessions', () => listSessions(), 'w\n', ['w'], []],
   ['listLiveSessions', () => listLiveSessions(), '0 w\n', { ok: true, live: ['w'] }, { ok: true, live: [] }],
   [
@@ -117,7 +118,7 @@ describe('anything else is asked once', () => {
   })
 })
 
-describe.each(ENDING)('a write told "%s" is never asked again (it could act twice)', (message) => {
+describe.each(ENDING)('kill and key writes told "%s" are never repeated', (message) => {
   it.each([
     ['killSession', () => killSession('w')],
     ['sendKey', () => sendKey('w', 'Enter')]
@@ -125,5 +126,55 @@ describe.each(ENDING)('a write told "%s" is never asked again (it could act twic
     responses(failure(message), '')
     expect(await settle(write)).toMatchObject({ error: expect.stringContaining(message) })
     expect(exec).toHaveBeenCalledTimes(1)
+  })
+})
+
+describe('new-session reaching the previous server during shutdown', () => {
+  const exited = (): Error => failure('server exited unexpectedly')
+  const create = (): Promise<void> => newDetachedSession('worker', '/tmp', 'exec /bin/sleep 120', true)
+  const commands = (): string[][] => exec.mock.calls.map(([, args]) => args.slice(2))
+
+  it.each([false, true])('checks the exact session before repeating a create (already exists: %s)', async (exists) => {
+    responses(exited(), exists ? '' : noServer())
+    exec.mockResolvedValue({ stdout: '', stderr: '' })
+    await create()
+    const calls = commands()
+    expect(calls[0][0]).toBe('new-session')
+    expect(calls[1]).toEqual(['has-session', '-t', '=worker'])
+    expect(calls.filter(([cmd]) => cmd === 'new-session')).toHaveLength(exists ? 1 : 2)
+    if (!exists) expect(calls[2]).toEqual(calls[0])
+    expect(calls.filter((args) => args.includes('mouse'))).toEqual([['set-option', '-g', 'mouse', 'on']])
+    expect(calls.filter((args) => args.includes('respawn-pane'))).toHaveLength(1)
+  })
+
+  it('throws the third ending answer after two confirmed repeats', async () => {
+    const last = exited()
+    responses(exited(), noServer(), exited(), noServer(), last)
+    await expect(create()).rejects.toBe(last)
+    expect(commands().map(([cmd]) => cmd)).toEqual([
+      'new-session',
+      'has-session',
+      'new-session',
+      'has-session',
+      'new-session'
+    ])
+  })
+
+  it.each([
+    failure('duplicate session: worker'),
+    failure('server exited unexpectedly: more detail'),
+    failure('server exited unexpectedly', 2),
+    failure('no current target')
+  ])('propagates a different create error immediately: %s', async (error) => {
+    responses(error)
+    await expect(create()).rejects.toBe(error)
+    expect(exec).toHaveBeenCalledTimes(1)
+  })
+
+  it('propagates an inconclusive existence check without another create', async () => {
+    const error = failure('permission denied')
+    responses(exited(), error)
+    await expect(create()).rejects.toBe(error)
+    expect(commands().map(([cmd]) => cmd)).toEqual(['new-session', 'has-session'])
   })
 })
