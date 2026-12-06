@@ -1,5 +1,5 @@
 import { execFile } from 'node:child_process'
-import { lstatSync, mkdirSync, mkdtempSync, readdirSync } from 'node:fs'
+import { lstatSync, mkdirSync, mkdtempSync, readdirSync, realpathSync } from 'node:fs'
 import { rm } from 'node:fs/promises'
 import { createConnection } from 'node:net'
 import { tmpdir } from 'node:os'
@@ -155,12 +155,26 @@ export interface TmuxTestSandbox {
   dispose: () => Promise<void>
 }
 
+/**
+ * Where a run folder is made. Windows hands out %TEMP% as it was written, and for an account whose name is
+ * longer than eight characters that is the short 8.3 form (C:\Users\RUNNER~1\...). The code under test
+ * resolves folders to their long names, so a run rooted in the short form would compare two spellings of
+ * one folder. The native call returns the long form; the plain one does not expand short names.
+ */
+export function testTempBase(
+  platform: NodeJS.Platform = process.platform,
+  temp: string = tmpdir(),
+  resolve: (path: string) => string = realpathSync.native
+): string {
+  // macOS sockaddr_un paths are short; its per-user TMPDIR is too long for UUID socket names.
+  return platform === 'win32' ? resolve(temp) : '/tmp'
+}
+
 /** Ownership is the freshly allocated directory captured by this closure, never a name prefix. */
 export function createTmuxTestSandbox(options: TmuxTestSandboxOptions = {}): TmuxTestSandbox {
   const report = options.report ?? ((line: string) => console.warn(line))
   const remove = options.remove ?? removeTree
-  // macOS sockaddr_un paths are short; its per-user TMPDIR is too long for UUID socket names.
-  const root = mkdtempSync(join(process.platform === 'win32' ? tmpdir() : '/tmp', 'mct-'))
+  const root = mkdtempSync(join(testTempBase(), 'mct-'))
   // Inside root, so one run leaves at most one folder; shorter than the macOS per-user TMPDIR.
   const tempRoot = join(root, 'tmp')
   mkdirSync(tempRoot)
