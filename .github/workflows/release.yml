@@ -17,7 +17,7 @@ permissions:
 
 jobs:
   mac-arm64:
-    runs-on: macos-14
+    runs-on: macos-15
     env:
       # No signing cert in CI — skip discovery so electron-builder ad-hoc signs instead of failing.
       CSC_IDENTITY_AUTO_DISCOVERY: 'false'
