@@ -395,6 +395,26 @@ export interface McpHandle {
   stop: () => Promise<void>
 }
 
+/** Count bytes even on chunked uploads. A partial body must never reach the JSON parser. */
+async function readRequestBody(request: http.IncomingMessage, limit: number): Promise<string | null> {
+  if (Number(request.headers['content-length']) > limit) {
+    request.resume()
+    return null
+  }
+  const chunks: Buffer[] = []
+  let size = 0
+  for await (const chunk of request.iterator({ destroyOnReturn: false })) {
+    const bytes = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk)
+    size += bytes.length
+    if (size > limit) {
+      request.resume()
+      return null
+    }
+    chunks.push(bytes)
+  }
+  return Buffer.concat(chunks, size).toString('utf8')
+}
+
 export function startMcpServer(options: {
   cp: ControlPlane
   token: string
@@ -454,8 +474,11 @@ export function startMcpServer(options: {
       }
 
       if (request.method === 'POST') {
-        let raw = ''
-        for await (const chunk of request) raw += chunk
+        const raw = await readRequestBody(request, 8 * 1024 * 1024)
+        if (raw === null) {
+          response.writeHead(413).end('request too large')
+          return
+        }
         const body = raw ? JSON.parse(raw) : undefined
         const sessionId = request.headers['mcp-session-id'] as string | undefined
         let transport = sessionId ? transports[sessionId] : undefined

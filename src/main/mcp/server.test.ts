@@ -1,5 +1,7 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
+import { channel } from 'node:diagnostics_channel'
 import { mkdtempSync, realpathSync, rmSync } from 'node:fs'
+import { request as httpRequest, type ClientRequest, type IncomingMessage } from 'node:http'
 import { createServer as createNetServer } from 'node:net'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -75,6 +77,50 @@ async function connect(url: string, token = 'sekret'): Promise<Client> {
 
 function toolText(result: Awaited<ReturnType<Client['callTool']>>): string {
   return (result.content as { type: string; text: string }[])[0].text
+}
+
+const bodyLimit = 8 * 1024 * 1024
+
+function initializeBody(id: string): Buffer {
+  const body = {
+    jsonrpc: '2.0',
+    id,
+    method: 'initialize',
+    params: { protocolVersion: '2024-11-05', capabilities: {}, clientInfo: { name: 'test', version: '0' } }
+  }
+  return Buffer.from(JSON.stringify(body))
+}
+
+function postBody(
+  url: string,
+  send: (request: ClientRequest) => void
+): Promise<{ status: number | undefined; body: string }> {
+  return new Promise((resolve, reject) => {
+    const request = httpRequest(
+      url,
+      {
+        method: 'POST',
+        agent: false,
+        signal: AbortSignal.timeout(4000),
+        headers: {
+          authorization: 'Bearer sekret',
+          'content-type': 'application/json',
+          accept: 'application/json, text/event-stream'
+        }
+      },
+      (response) => {
+        let body = ''
+        response.setEncoding('utf8')
+        response.on('data', (text: string) => {
+          body += text
+        })
+        response.once('error', reject)
+        response.once('end', () => resolve({ status: response.statusCode, body }))
+      }
+    )
+    request.once('error', reject)
+    send(request)
+  })
 }
 
 afterEach(async () => {
@@ -296,6 +342,86 @@ describe('MCP control-plane server', () => {
     } finally {
       await new Promise<void>((resolve) => blocker.close(() => resolve()))
     }
+  })
+
+  it('round-trips a long UTF-8 learning through project memory', async () => {
+    handle = await startMcpServer({ cp: fixture(), token: 'sekret', port: 0 })
+    const client = await connect(handle.url)
+    try {
+      const projects = await client.callTool({ name: 'list_projects', arguments: {} })
+      const projectId = JSON.parse(toolText(projects))[0].id
+      const text = 'é中🚀'.repeat(40_000)
+      const saved = await client.callTool({ name: 'note_learning', arguments: { projectId, text } })
+      expect(JSON.parse(toolText(saved)).ok).toBe(true)
+      const memory = await client.callTool({ name: 'get_memory', arguments: { projectId } })
+      expect(JSON.parse(toolText(memory)).learnings).toContain(text)
+    } finally {
+      await client.close()
+    }
+  })
+
+  it('preserves a UTF-8 character split between two request writes', async () => {
+    handle = await startMcpServer({ cp: fixture(), token: 'sekret', port: 0 })
+    const { port, url } = handle
+    const id = 'split-🚀'
+    const bytes = initializeBody(id)
+    const split = bytes.indexOf('🚀') + 2
+    const requests = channel('http.server.request.start')
+    let upload: ClientRequest
+    function observeRequest(message: unknown): void {
+      const { request } = message as { request: IncomingMessage }
+      if (request.socket.localPort !== port) return
+      // Send the rest only after the server has read the first two bytes of the character.
+      let received = 0
+      request.on('data', (chunk: Buffer) => {
+        received += chunk.length
+        if (received === split) upload.end(bytes.subarray(split))
+      })
+    }
+    requests.subscribe(observeRequest)
+    try {
+      const response = await postBody(url, (request) => {
+        upload = request
+        request.write(bytes.subarray(0, split))
+      })
+      expect(response.status).toBe(200)
+      expect(response.body).toContain(JSON.stringify(id))
+    } finally {
+      requests.unsubscribe(observeRequest)
+    }
+  })
+
+  it('allows a request body exactly at the byte limit', async () => {
+    handle = await startMcpServer({ cp: fixture(), token: 'sekret', port: 0 })
+    const response = await postBody(handle.url, (request) => {
+      request.setHeader('content-length', bodyLimit)
+      request.end('{}'.padEnd(bodyLimit))
+    })
+    expect(response.status).not.toBe(413)
+  })
+
+  it('refuses a body one byte over the limit and serves a fresh connection', async () => {
+    handle = await startMcpServer({ cp: fixture(), token: 'sekret', port: 0 })
+    const oversized = await fetch(handle.url, {
+      method: 'POST',
+      headers: { authorization: 'Bearer sekret', 'content-type': 'application/json' },
+      body: '{}'.padEnd(bodyLimit + 1),
+      signal: AbortSignal.timeout(4000)
+    })
+    expect(oversized.status).toBe(413)
+    expect(await oversized.text()).toBe('request too large')
+    const next = await postBody(handle.url, (request) => request.end(initializeBody('after-limit')))
+    expect(next.status).toBe(200)
+    expect(next.body).toContain('"after-limit"')
+  })
+
+  it('refuses a chunked upload that crosses the byte limit', async () => {
+    handle = await startMcpServer({ cp: fixture(), token: 'sekret', port: 0 })
+    const response = await postBody(handle.url, (request) => {
+      request.write('{}'.padEnd(bodyLimit))
+      request.end(' ')
+    })
+    expect(response).toEqual({ status: 413, body: 'request too large' })
   })
 
   it('delivers worker events through await_event', async () => {
