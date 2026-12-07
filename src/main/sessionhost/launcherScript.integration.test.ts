@@ -28,7 +28,10 @@ import { writeFileSync } from 'node:fs'
 const [mode, marker, ...rest] = process.argv.slice(2)
 const grandchild = () =>
   spawn(process.execPath, ['-e', 'setInterval(() => {}, 1000)', marker], { stdio: 'ignore' }).unref()
-if (mode === 'argv') {
+if (mode === 'file-env') {
+  writeFileSync(process.env.MC_ARGV_FILE, JSON.stringify([process.env.MC_FAKE_BEARER, rest]))
+  process.stdout.write('FILE ENV READY ' + marker + '\\r\\n')
+} else if (mode === 'argv') {
   writeFileSync(process.env.MC_ARGV_FILE, JSON.stringify(rest))
   process.stdout.write('LAUNCHER OUTPUT ' + marker + '\\r\\n')
   setTimeout(() => process.exit(7), 300)
@@ -203,6 +206,28 @@ describe.runIf(process.platform === 'win32')('a .cmd launcher in a real Windows 
       () => (dir ? removeHostTestDirectory(dir, [...pids, ...stopped]) : undefined)
     )
   }, 60_000) // the close alone can take 5 s, so Vitest's 10 s hook default could cut the cleanup off
+
+  it.runIf(process.platform === 'win32')(
+    'passes the file value through cmd.exe to the child environment',
+    async () => {
+      const file = join(folder(), 'bearer-file')
+      const result = join(folder(), 'result.json')
+      const fake = 'obvious-fake-%value%!'
+      writeFileSync(file, fake)
+      const spec = {
+        ...launcher(MODES[1], ['file-env', marker, 'two words'], { MC_ARGV_FILE: result }),
+        envFromFile: { MC_FAKE_BEARER: file }
+      }
+      await create(spec, 'FILE ENV READY')
+      expect(JSON.parse(readFileSync(result, 'utf8'))).toEqual([fake, ['two words']])
+      expect(await live().request({ op: 'describe', name })).toMatchObject({ launch: spec })
+      expect(JSON.stringify(spec)).not.toContain(fake)
+      expect(readFileSync(spec.file, 'utf8')).not.toContain(fake)
+      expect(await capture()).not.toContain(fake)
+      await expectPaneEnded(0)
+    },
+    60_000
+  )
 
   for (const mode of MODES) {
     it(`${mode.label}: starts, gets its arguments intact, shows its output and passes its exit code`, async () => {

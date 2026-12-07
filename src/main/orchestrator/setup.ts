@@ -111,10 +111,14 @@ export function fableOrchestratorPreset(mcpConfigPath: string): Preset {
  * The Codex orchestrator: a Codex pane wired to the product MCP via inline `-c` config
  * overrides (verified to register the server for THIS invocation only, so plain
  * `codex` worker panes don't inherit spawn/merge powers). Codex reads the bearer
- * token from the env var named in the config; we set it via the preset env. Codex
+ * token from the env var named in the config, populated from the instance token file. Codex
  * has no system-prompt flag, so the briefing rides in as the opening prompt.
  */
-export function codexOrchestratorPreset(token: string, url: string, o?: { model?: string; effort?: string }): Preset {
+export function codexOrchestratorPreset(
+  tokenPath: string,
+  url: string,
+  o?: { model?: string; effort?: string }
+): Preset {
   return {
     id: 'orchestrator-codex',
     name: 'Codex',
@@ -129,7 +133,8 @@ export function codexOrchestratorPreset(token: string, url: string, o?: { model?
       ...codexModelArgs(o?.model, o?.effort),
       CODEX_ORCHESTRATOR_PROMPT
     ],
-    env: { [PRODUCT_IDENTITY.mcpTokenEnvName]: token },
+    env: {},
+    envFromFile: { [PRODUCT_IDENTITY.mcpTokenEnvName]: tokenPath },
     isSeed: true,
     isOrchestrator: true,
     color: '#10a37f'
@@ -206,15 +211,16 @@ export const OPENCODE_ORCHESTRATOR_MODELS: Array<{
 
 /**
  * The OpenCode orchestrators: one preset per model, all sharing the dedicated config
- * (product MCP + briefing) via OPENCODE_CONFIG, with the bearer token in the preset env.
+ * (product MCP + briefing) via OPENCODE_CONFIG. Each pane reads its bearer at launch.
  */
-export function opencodeOrchestratorPresets(token: string, configPath: string): Preset[] {
+export function opencodeOrchestratorPresets(tokenPath: string, configPath: string): Preset[] {
   return OPENCODE_ORCHESTRATOR_MODELS.map((m) => ({
     id: m.id,
     name: m.name,
     command: 'opencode',
     args: ['-m', m.model],
-    env: { OPENCODE_CONFIG: configPath, [PRODUCT_IDENTITY.mcpTokenEnvName]: token },
+    env: { OPENCODE_CONFIG: configPath },
+    envFromFile: { [PRODUCT_IDENTITY.mcpTokenEnvName]: tokenPath },
     isSeed: true,
     isOrchestrator: true,
     free: m.free,

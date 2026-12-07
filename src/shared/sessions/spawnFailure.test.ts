@@ -63,6 +63,19 @@ describe('describeSpawnFailure', () => {
   })
 })
 
+it('keeps file refusals from the host and a dead pane even when pseudo-terminals are exhausted', () => {
+  const full = { ptySlotsUsed: 511, ptySlotsMax: 511, memoryPressure: 100 }
+  const refusal = 'Cannot read a nonempty file for MC_ROLE: /tmp/absent'
+  const captured = `Error: Process exited during startup: previous notice\n${refusal}\n\nPane is dead (status 1, now)`
+  for (const text of [refusal, 'FileEnvError: ' + refusal, captured]) {
+    expect(diagnoseFailure(text, full)).toMatchObject({ kind: 'env-from-file', message: refusal })
+  }
+  const issue = 'The launch specifies MC_ROLE more than once.'
+  expect(diagnoseFailure('FileEnvError: ' + issue, full)).toMatchObject({ kind: 'env-from-file', message: issue })
+  expect(keepsOwnWords('env-from-file')).toBe(true)
+  expect(classifySpawnFailure(`Command failed: tmux respawn-pane printf "${refusal}"\nENOSPC`)).toBe('disk')
+})
+
 describe('refineWithHeadroom / diagnoseFailure', () => {
   const full = { ptySlotsUsed: 505, ptySlotsMax: 511, memoryPressure: 100 }
   const roomy = { ptySlotsUsed: 120, ptySlotsMax: 511, memoryPressure: 100 }

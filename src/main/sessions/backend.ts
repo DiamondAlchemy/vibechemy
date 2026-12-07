@@ -1,22 +1,20 @@
 /**
  * Single indirection seam for the active session backend (`TmuxApi`).
  *
- * Defaults to the tmux module (`./tmux`) so macOS and Linux behaviour is untouched
+ * Defaults to the POSIX adapter over tmux on macOS and Linux
  * unless `setSessionBackend(api)` is called at boot (Windows, or dev with
  * `MC_SESSION_BACKEND=host`).
  *
- * Every function exported by `./tmux` has a matching forwarder here that resolves
- * the active backend at call time. Using a namespace import of `./tmux` also keeps
- * existing Vitest suites that partially `vi.mock('../sessions/tmux')` working unchanged.
+ * Each forwarder resolves the active backend at call time.
  */
 import { SUBMIT_DELAY_MS } from '@shared/terminal/deliverText'
-import * as tmux from './tmux'
+import * as posix from './posixBackend'
 
 export type { InputPaneCensus, LiveCensus } from './tmux'
 export { SUBMIT_DELAY_MS }
-export type SessionBackend = typeof tmux
+export type SessionBackend = typeof posix
 
-let active: SessionBackend = tmux
+let active: SessionBackend = posix
 
 export function getSessionBackend(): SessionBackend {
   return active
@@ -27,7 +25,7 @@ export function setSessionBackend(api: SessionBackend): void {
 }
 
 export function resetSessionBackend(): void {
-  active = tmux
+  active = posix
 }
 
 export const tmuxSocket: SessionBackend['tmuxSocket'] = (...args) => active.tmuxSocket(...args)
@@ -53,10 +51,7 @@ export const listSessions: SessionBackend['listSessions'] = (...args) => active.
 export const listInputPanes: SessionBackend['listInputPanes'] = (...args) => active.listInputPanes(...args)
 export const listLiveSessions: SessionBackend['listLiveSessions'] = (...args) => active.listLiveSessions(...args)
 
-/**
- * Dynamic forwarding facade typed identically to `typeof tmux`, used as `SessionManager`'s
- * default `tmux` parameter so `export type TmuxApi = typeof tmuxDefault` stays unchanged.
- */
+/** SessionManager's default backend follows the active selection. */
 export const sessionBackend: SessionBackend = {
   SUBMIT_DELAY_MS,
   tmuxSocket,

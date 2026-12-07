@@ -9,9 +9,11 @@
  */
 
 import { isClaudeProfileFailure } from '../agents/claudeProfileFailure'
+import { FILE_ENV_READ_PREFIX } from '../launch/envFromFile'
 import { findLauncherRefusal } from '../launch/windowsLauncher'
 
 export type SpawnFailureKind =
+  | 'env-from-file'
   | 'profile-config'
   | 'launcher-refused'
   | 'pty-exhausted'
@@ -33,7 +35,26 @@ export interface SpawnFailure {
   message: string
 }
 
+function fileEnvRefusal(text: string): string | undefined {
+  // String(error) retains the type for host capability and pre-launch validation failures too.
+  if (text.startsWith('FileEnvError: ')) return text.slice('FileEnvError: '.length)
+  const message = text.replace(/^Error: /, '')
+  if (message.startsWith(FILE_ENV_READ_PREFIX)) return message
+  const startup = 'Process exited during startup: '
+  if (!message.startsWith(startup)) return undefined
+  // A notice or a shell read error can precede the refusal. Keep wrapped path lines and drop
+  // tmux's dead-pane footer. An exec error quoting the wrapper's printf is a different failure.
+  const lines = message
+    .slice(startup.length)
+    .split(/\n+Pane is dead \(/, 1)[0]
+    .trimEnd()
+    .split('\n')
+  const line = lines.findIndex((s) => s.startsWith(FILE_ENV_READ_PREFIX))
+  return line < 0 ? undefined : lines.slice(line).join('\n')
+}
+
 export function classifySpawnFailure(errorText: string): SpawnFailureKind {
+  if (fileEnvRefusal(errorText)) return 'env-from-file'
   if (isClaudeProfileFailure(errorText)) return 'profile-config'
   // The Windows session host refused to start a .cmd or .bat launcher, and its sentence says why.
   if (findLauncherRefusal(errorText)) return 'launcher-refused'
@@ -68,6 +89,8 @@ export function describeSpawnFailure(
   opts: { mcHeld?: number | null } = {}
 ): string {
   switch (kind) {
+    case 'env-from-file':
+      return 'the pane could not load its file-backed environment'
     case 'profile-config':
       return 'Claude profile configuration could not be prepared; follow its repair instructions and retry'
     case 'launcher-refused':
@@ -89,14 +112,15 @@ export function describeSpawnFailure(
 
 /**
  * True for a kind whose message is the failure's own words, kept on every surface as they are and
- * never replaced by a generic sentence: a Claude profile's repair text, a launcher refusal.
+ * never replaced by a generic sentence: a Claude profile's repair text, a launcher or file refusal.
  */
 export function keepsOwnWords(kind: SpawnFailureKind): boolean {
-  return kind === 'profile-config' || kind === 'launcher-refused'
+  return kind === 'profile-config' || kind === 'launcher-refused' || kind === 'env-from-file'
 }
 
 /** The message for one failure: its own words for keepsOwnWords kinds, else the generic sentence. */
 function messageFor(kind: SpawnFailureKind, errorText: string, headroom: Headroom | null | undefined): string {
+  if (kind === 'env-from-file') return fileEnvRefusal(errorText) ?? errorText
   if (kind === 'profile-config') return errorText
   if (kind === 'launcher-refused') return findLauncherRefusal(errorText) ?? errorText
   return describeSpawnFailure(kind, headroom)

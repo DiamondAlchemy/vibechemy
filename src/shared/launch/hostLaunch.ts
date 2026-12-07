@@ -1,6 +1,7 @@
 import type { HostLaunchResult, HostLaunchUnsupported, LaunchSpec } from './types'
 import { launcherRefusalMessage, launcherStaticRefusal } from './windowsLauncher'
 import { hasWindowsRoot, windowsBatchName } from './windowsPath'
+import { fileEnvIssue } from './envFromFile'
 
 export interface ToHostLaunchOptions {
   /** Target platform for platform-specific host checks (e.g. `'win32'`). Defaults to platform-neutral checks. */
@@ -15,6 +16,8 @@ export interface ToHostLaunchOptions {
 export function toHostLaunch(spec: LaunchSpec, options: ToHostLaunchOptions = {}): HostLaunchResult {
   const windows = options.platform === 'win32'
   const unsupported: HostLaunchUnsupported[] = []
+  const fileIssue = fileEnvIssue(spec, options.platform, ['TERM'])
+  if (fileIssue) unsupported.push({ field: 'envFromFile', reason: fileIssue })
 
   if (spec.notice !== undefined) {
     unsupported.push({
@@ -129,6 +132,7 @@ export function toHostLaunch(spec: LaunchSpec, options: ToHostLaunchOptions = {}
       args: [...spec.args],
       cwd: spec.cwd,
       env: { ...spec.env },
+      ...(spec.envFromFile && { envFromFile: { ...spec.envFromFile } }),
       unsetEnv: [...spec.unsetEnv]
     },
     unsupported

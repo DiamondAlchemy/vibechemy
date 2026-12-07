@@ -6,7 +6,7 @@
 //   exitCode  exit right after printing, with this code
 //   log       file that receives every input byte, appended raw (outside the terminal)
 //   sizes     file that receives "COLSxROWS\n" at start and on every resize
-//   pid       file that receives this process id
+//   pid       file that receives this process ID and its parent's ID at startup
 //   ready     file written once the terminal has parsed everything printed so far
 //   echoInput print "IN <json>" for every input chunk after ready
 //   onInput   text printed once, on the first input chunk after ready, then exitCode (if given)
@@ -19,7 +19,7 @@ const out = process.stdout
 const input = process.stdin
 if (input.isTTY) input.setRawMode(true)
 
-if (config.pid) writeFileSync(config.pid, String(process.pid))
+if (config.pid) writeFileSync(config.pid, `${process.pid} ${process.ppid}`)
 const size = () => `${out.columns}x${out.rows}`
 if (config.sizes) {
   appendFileSync(config.sizes, size() + '\n')

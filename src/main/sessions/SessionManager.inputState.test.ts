@@ -79,6 +79,14 @@ describe('pane input registry', () => {
     vi.mocked(tmux.paneIdentity).mockResolvedValue(null)
     expect(await manager.paneInputState('w')).toEqual({ state: 'unknown', sessionId: null })
   })
+  it('returns unknown without process discovery for a retained pane with no PID', async () => {
+    const { manager, tmux, add } = fixture()
+    add('w')
+    vi.mocked(tmux.paneIdentity).mockResolvedValue({ paneId: '%1', pid: null })
+    const discover = vi.spyOn(manager, 'discoverClaudeConversation')
+    expect(await manager.paneInputState('w')).toEqual({ state: 'unknown', sessionId: null })
+    expect(discover).not.toHaveBeenCalled()
+  })
   it('enriches sixteen panes using one census, one process listing, and one registry read per Claude', async () => {
     const { manager, tmux, add } = fixture()
     const root = await fs.mkdtemp(join(tmpdir(), 'mc-input-state-'))

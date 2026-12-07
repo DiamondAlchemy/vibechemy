@@ -126,6 +126,33 @@ On first development launch, Vibechemy creates:
 A packaged build uses `~/Library/Application Support/vibechemy/`, `~/.vibechemy/orchestrator/`, and
 MCP port 4880 instead. Development mode uses port 4881 so both identities can coexist.
 
+### Linux notes (from source only, contributed)
+
+Linux is not a supported platform: there is no packaged build and the maintainer has not tested it.
+The from-source steps above are reported to work there: an outside contributor ran them on Ubuntu
+24.04 and contributed the Linux handling described here. Three things differ from macOS:
+
+- **Prerequisites.** In place of the Xcode Command Line Tools, install a C/C++ toolchain
+  (`build-essential` on Debian and Ubuntu, `@development-tools` on Fedora), and install `tmux` with
+  your package manager.
+- **Clipboard.** Dragging in a pane copies through a clipboard tool: `wl-clipboard` on Wayland,
+  `xclip` or `xsel` on X11. Vibechemy picks the one that matches the display it runs under. With
+  none installed, a plain drag highlights but copies nothing; hold Shift while you drag to select
+  and copy with the terminal's own selection instead. After installing a tool, open a new pane.
+- **Electron's sandbox helper.** If `npm run dev` exits with `The SUID sandbox helper binary was
+  found, but is not configured correctly`, give the helper the owner and mode Electron expects. Run
+  the two commands separately, and again after every `npm ci`:
+
+  ```bash
+  sudo chown root:root node_modules/electron/dist/chrome-sandbox
+  sudo chmod 4755 node_modules/electron/dist/chrome-sandbox
+  ```
+
+  Do not pass `--no-sandbox` instead: it turns the sandbox off for every child process.
+
+On Linux the development files live under `~/.config/vibechemy-dev/` in place of
+`~/Library/Application Support/vibechemy-dev/`. Voice dictation has not been tested on Linux.
+
 ### Updating Vibechemy (from source on macOS and Linux)
 
 To update a source checkout on the branch you have checked out, stop the running app first

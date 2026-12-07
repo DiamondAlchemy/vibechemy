@@ -1,4 +1,6 @@
-import { homedir } from 'node:os'
+import { homedir, tmpdir } from 'node:os'
+import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { FileEnvError } from '../../shared/sessionhost/protocol'
 import { join, parse } from 'node:path'
 import { EventEmitter } from 'node:events'
 import type { IPty, IPtyForkOptions } from 'node-pty'
@@ -15,6 +17,42 @@ beforeEach(() => {
   vi.spyOn(filesystem, 'executable').mockReturnValue(true)
 })
 afterEach(() => vi.restoreAllMocks())
+
+it('reads only a valid file-backed value into the native child environment', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'host-env-'))
+  const path = join(dir, 'bearer')
+  const spec = { ...launch, envFromFile: { MC_FAKE: path } }
+  const native = vi.fn<typeof import('node-pty').spawn>().mockReturnValue({} as IPty)
+  try {
+    expect(() => spawnProgram(spec, 80, 24, process.platform, native)).toThrow(FileEnvError)
+    const malformed = [
+      '',
+      'obvious-fake\r\n',
+      ' \t',
+      'two\nlines\n',
+      'nul\0byte',
+      'del\x7fbyte',
+      'C1\u0085',
+      'nbsp\u00a0',
+      'em\u2003space',
+      '\ufeffBOM'
+    ]
+    for (const invalid of malformed) {
+      writeFileSync(path, invalid)
+      expect(() => spawnProgram(spec, 80, 24, process.platform, native)).toThrow(
+        new FileEnvError('Cannot read a nonempty file for MC_FAKE: ' + path)
+      )
+    }
+    expect(native).not.toHaveBeenCalled()
+    writeFileSync(path, 'obvious-fake-host-bearer\n')
+    spawnProgram(spec, 80, 24, process.platform, native)
+    const [file, args, options] = native.mock.calls[0]
+    expect(options?.env?.MC_FAKE).toBe('obvious-fake-host-bearer')
+    expect(JSON.stringify([file, args, spec])).not.toContain('obvious-fake-host-bearer')
+  } finally {
+    rmSync(dir, { recursive: true, force: true })
+  }
+})
 
 it.each(['requested', 'home', 'root'])('resolves pane cwd from %s without consulting the host cwd', (mode) => {
   const native = vi.fn<typeof import('node-pty').spawn>().mockReturnValue({} as IPty)

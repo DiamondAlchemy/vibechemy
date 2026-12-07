@@ -30,7 +30,7 @@ function readKeychainToken(
     execFile('security', ['find-generic-password', '-s', service, '-w'], { windowsHide: true }, (err, stdout) => {
       if (err) {
         const code = (err as { code?: unknown }).code
-        return resolve({ token: null, denied: code !== 44 })
+        return resolve({ token: null, denied: typeof code === 'number' && code !== 44 })
       }
       try {
         const token =
@@ -55,7 +55,10 @@ export function claudeAdapter(): UsageAdapter {
     optInKey: CLAUDE_KEYCHAIN_OPT_IN_KEY,
     gated: (d) => d.getSetting(CLAUDE_KEYCHAIN_OPT_IN_KEY) === 'on',
     async fetchRemaining(d: UsageDeps) {
-      const kc = await readKeychainToken(d.execFile, CLAUDE_KEYCHAIN_SERVICE)
+      const kc =
+        d.platform === 'darwin'
+          ? await readKeychainToken(d.execFile, CLAUDE_KEYCHAIN_SERVICE)
+          : { token: null, denied: false }
       // Blocked Keychain fallback: claude's file store carries the real token on installs where
       // the Keychain was unavailable at login (seen live on a fresh second machine).
       const token = kc.token ?? d.readClaudeCredsFile()

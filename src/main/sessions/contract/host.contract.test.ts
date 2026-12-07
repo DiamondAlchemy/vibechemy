@@ -17,7 +17,7 @@ const knownGaps: ContractGap[] = [
   'f.refusedZero' // translated by the tmux adapter
 ]
 
-defineSessionBackendContract('session host', createHostBackend, { knownGaps })
+defineSessionBackendContract('session host', createHostBackend, { backend: 'host', knownGaps })
 
 describe('session host: terminal queries', () => {
   const PROBE = fileURLToPath(new URL('./fixtures/probe.mjs', import.meta.url))

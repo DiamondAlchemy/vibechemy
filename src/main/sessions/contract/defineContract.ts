@@ -1,5 +1,6 @@
 import { removeHostTestDirectory } from '../../sessionhost/fixtures/teardown'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
+import { execFileSync } from 'node:child_process'
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -31,6 +32,7 @@ interface Probe {
   /** The sizes the program has read, oldest first. */
   sizes(): string[]
   pid(): number
+  parentPidAtStart(): number
   ready(): boolean
 }
 
@@ -56,6 +58,11 @@ const readOr = (path: string, fallback: string): string => (existsSync(path) ? r
 /** tmux stamps the exit time on the dead-pane line; everything else on it is pinned. */
 const undated = (screen: string): string => screen.replace(/(Pane is dead \(status \d+, )[^\n]*/g, '$1<time>')
 
+type ContractOptions = { knownGaps?: ContractGap[] } & (
+  | { backend: 'host' }
+  | { backend: 'tmux'; retainsDeadPid: (name: string) => boolean; pastedEscape: () => string }
+)
+
 /**
  * Registers the session backend contract against `makeBackend`. Expected values are what tmux
  * 3.6b does today, measured, including where it surprises. A different backend that fails one of
@@ -65,17 +72,37 @@ const undated = (screen: string): string => screen.replace(/(Pane is dead \(stat
  *
  * Where a tmux behaviour is a quirk nobody relies on, the contract states the
  * weaker rule every backend meets, and the exact tmux behaviour is pinned beside it in a test tagged
- * [tmux exactly], registered only when `tmuxExact` is set (`tmux.contract.test.ts`).
+ * [tmux exactly], registered only for the tmux backend (`tmux.contract.test.ts`).
  */
 export function defineSessionBackendContract(
   label: string,
   makeBackend: () => ContractBackend | Promise<ContractBackend>,
-  options: { knownGaps?: ContractGap[]; tmuxExact?: boolean } = {}
+  options: ContractOptions
 ): void {
   const gap = (id: ContractGap): typeof it | typeof it.fails => (options.knownGaps?.includes(id) ? it.fails : it)
   const exact = (name: string, fn: () => Promise<void>): void => {
-    if (options.tmuxExact) it(`${name} [tmux exactly]`, fn)
+    if (options.backend === 'tmux') it(`${name} [tmux exactly]`, fn)
   }
+  const retainsDeadPid = (name: string): boolean => options.backend === 'host' || options.retainsDeadPid(name)
+
+  /** zsh replaces itself with the last command. bash and sh can stay as the program's parent.
+   * The product finds the agent by walking the pane's descendants in src/main/sessions/claudeSession.ts. */
+  function expectPanePid(panePid: number | null | undefined, program: Probe, exited = false): void {
+    const pid = program.pid()
+    expect(pid).toBeGreaterThan(0)
+    let expected = pid
+    if (panePid !== pid && options.backend === 'tmux') {
+      // ps can inspect a live child. A probe which already exited recorded its parent while it was alive.
+      if (exited) expected = program.parentPidAtStart()
+      else {
+        const parent = execFileSync('ps', ['-o', 'ppid=', '-p', String(pid)], { encoding: 'utf8', timeout: TIMEOUT_MS })
+        expected = Number(parent.trim())
+      }
+      expect(expected).toBeGreaterThan(0)
+    }
+    expect(panePid).toBe(expected)
+  }
+
   describe(`session backend contract: ${label}`, { timeout: 30000 }, () => {
     let backend: ContractBackend
     let dir: string
@@ -111,7 +138,8 @@ export function defineSessionBackendContract(
         launch: { file: process.execPath, args: [PROBE, JSON.stringify({ ...config, ...files })], cwd, env: {} },
         received: () => (existsSync(files.log) ? readFileSync(files.log) : Buffer.alloc(0)),
         sizes: () => readOr(files.sizes, '').split('\n').filter(Boolean),
-        pid: () => Number(readOr(files.pid, '0')),
+        pid: () => Number(readFileSync(files.pid, 'utf8').split(' ')[0]),
+        parentPidAtStart: () => Number(readFileSync(files.pid, 'utf8').split(' ')[1]),
         ready: () => existsSync(files.ready)
       }
     }
@@ -154,12 +182,12 @@ export function defineSessionBackendContract(
     }
 
     describe('a. create', () => {
-      it('shows the program output, lists the session as live, and reports the program pid', async () => {
+      it('shows the program output, lists the session as live, and reports the program or shell PID', async () => {
         const p = await start({ print: 'hello\r\n' })
         expect(await backend.capture(p.name, 0)).toBe('hello\n\n\n\n\n\n')
         const identity = await backend.identity(p.name)
         expect(identity?.pid).toBeGreaterThan(0)
-        expect(identity?.pid).toBe(p.pid())
+        expectPanePid(identity?.pid, p)
         expect(await backend.census()).toContain(p.name)
         expect(await backend.has(p.name)).toBe(true)
         expect(await backend.isLive(p.name)).toBe(true)
@@ -204,10 +232,14 @@ export function defineSessionBackendContract(
         }
       )
 
-      it('leaves the dead session out of the census, and identity still reports its pid', async () => {
+      it('leaves the dead session out of the census and keeps its pane identity', async () => {
         const p = await dying()
         expect(await backend.census()).not.toContain(p.name)
-        expect((await backend.identity(p.name))?.pid).toBeGreaterThan(0)
+        const identity = await backend.identity(p.name)
+        expect(identity?.id).toMatch(/./)
+        // 3.6b keeps the pane PID after exit. 3.8 reports an empty PID field for the retained pane.
+        if (retainsDeadPid(p.name)) expectPanePid(identity?.pid, p, true)
+        else expect(identity?.pid).toBeNull()
       })
 
       it('release of a session that is already dead keeps it or removes it; then no session is left', async () => {
@@ -359,7 +391,7 @@ export function defineSessionBackendContract(
         },
         { name: 'CRLF becomes two carriage returns', text: 'x\r\ny\r\n', plain: 'x\r\ry\r\r', bracketed: 'x\r\ry\r\r' },
         {
-          name: 'an end-of-paste marker inside the text is passed through',
+          name: 'an embedded end-of-paste marker follows the backend paste policy',
           text: 'in\x1b[201~side',
           plain: 'in\x1b[201~side',
           bracketed: 'in\x1b[201~side'
@@ -373,7 +405,12 @@ export function defineSessionBackendContract(
           it(`${mode}: ${c.name}`, async () => {
             const p = await start({ print })
             await backend.paste(p.name, c.text)
-            expect(await receivedBefore(p, 0)).toBe(wrap(c[mode]))
+            // 3.6b delivers the embedded ESC byte. 3.8 makes it printable as ^[. Both frame only on request.
+            const expected =
+              options.backend === 'tmux' && c[mode].includes('\x1b')
+                ? c[mode].replaceAll('\x1b', options.pastedEscape())
+                : c[mode]
+            expect(await receivedBefore(p, 0)).toBe(wrap(expected))
           })
         }
 
@@ -458,7 +495,7 @@ export function defineSessionBackendContract(
         const after = await backend.identity(p.name)
         expect(after?.id).toBe(before?.id)
         expect(after?.pid).not.toBe(before?.pid)
-        expect(after?.pid).toBe(next.pid())
+        expectPanePid(after?.pid, next)
       })
 
       it('clears the visible screen and keeps earlier history; the rows that were visible are gone', async () => {
@@ -578,13 +615,17 @@ export function defineSessionBackendContract(
       })
 
       it('dead but kept: has, not live, not in the census, still has an identity', async () => {
-        const p = probe({ exitCode: 0 })
-        await backend.create(p.name, p.launch, SIZE)
+        const p = await start({ onInput: 'finished', exitCode: 0 })
+        const liveIdentity = await backend.identity(p.name)
+        expectPanePid(liveIdentity?.pid, p)
+        await backend.key(p.name, 'x')
         await dead(p.name)
         expect(await backend.has(p.name)).toBe(true)
         expect(await backend.isLive(p.name)).toBe(false)
         expect(await backend.census()).not.toContain(p.name)
-        expect(await backend.identity(p.name)).not.toBeNull()
+        const retained = await backend.identity(p.name)
+        expect(retained?.id).toBe(liveIdentity!.id)
+        expect(retained?.pid).toBe(retainsDeadPid(p.name) ? liveIdentity!.pid : null)
       })
 
       it('gone: not has, not live, not in the census, no identity; capture, paste and key reject', async () => {

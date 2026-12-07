@@ -1,4 +1,7 @@
 import { z } from 'zod'
+import { FileEnvError } from '../launch/envFromFile'
+
+export { FileEnvError }
 
 export const DEFAULT_SCROLLBACK = 10000
 export const PROTOCOL_VERSION = 3
@@ -7,7 +10,8 @@ export const helloSchema = z.object({
   op: z.literal('hello'),
   nonce: digest,
   version: z.literal(PROTOCOL_VERSION),
-  folderIdentity: z.literal(true).optional()
+  folderIdentity: z.literal(true).optional(),
+  envFromFile: z.literal(true).optional()
 })
 export const hostInfoSchema = z
   .object({
@@ -15,7 +19,8 @@ export const hostInfoSchema = z
     hostPid: z.int().positive(),
     startedAt: z.int().nonnegative(),
     publicationPending: z.literal(true).optional(),
-    folderId: digest.optional()
+    folderId: digest.optional(),
+    envFromFile: z.literal(true).optional()
   })
   .readonly()
 export type HostInfo = z.infer<typeof hostInfoSchema>
@@ -30,6 +35,7 @@ const launch = z.object({
   args: z.array(nativeString),
   cwd: nativeString.default(''),
   env: z.record(nativeString, nativeString),
+  envFromFile: z.record(nativeString, nativeString).optional(),
   unsetEnv: z.array(nativeString)
 })
 export type Launch = z.infer<typeof launch>
@@ -108,4 +114,6 @@ export type CommandResult<C extends Command> = C extends { op: 'census' }
         : C extends { op: 'capture' }
           ? string
           : null
-export type Reply = { id?: number; ok: true; result: Result } | { id?: number; ok: false; error: string }
+export type Reply =
+  | { id?: number; ok: true; result: Result }
+  | { id?: number; ok: false; error: string; code?: FileEnvError['code'] }
