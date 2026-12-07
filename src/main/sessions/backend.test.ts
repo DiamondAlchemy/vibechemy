@@ -1,6 +1,7 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import * as tmux from './tmux'
 import * as backend from './backend'
+import * as posix from './posixBackend'
 import type { SessionBackend } from './backend'
 
 describe('session backend indirection (backend.ts)', () => {
@@ -25,8 +26,8 @@ describe('session backend indirection (backend.ts)', () => {
     }
   })
 
-  it('defaults to the tmux module and forwards every call through setSessionBackend / resetSessionBackend', () => {
-    expect(backend.getSessionBackend()).toBe(tmux)
+  it('defaults to the POSIX adapter and forwards every call through setSessionBackend / resetSessionBackend', () => {
+    expect(backend.getSessionBackend()).toBe(posix)
 
     const spies = new Map<string, ReturnType<typeof vi.fn>>()
     const fake: Record<string, unknown> = { SUBMIT_DELAY_MS: tmux.SUBMIT_DELAY_MS }
@@ -52,9 +53,9 @@ describe('session backend indirection (backend.ts)', () => {
       expect(spy).toHaveBeenNthCalledWith(2, 'arg3')
     }
 
-    // Resetting restores routing back to the real tmux module.
+    // Resetting restores the POSIX adapter, which uses the same tmux socket.
     backend.resetSessionBackend()
-    expect(backend.getSessionBackend()).toBe(tmux)
+    expect(backend.getSessionBackend()).toBe(posix)
     const socket = backend.tmuxSocket()
     expect(socket).toBe(tmux.tmuxSocket())
     expect(spies.get('tmuxSocket')).toHaveBeenCalledTimes(2)

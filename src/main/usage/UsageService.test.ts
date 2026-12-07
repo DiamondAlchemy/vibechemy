@@ -26,6 +26,11 @@ function svc(over: Partial<UsageDeps> = {}, getSetting: (key: string) => string 
   return new UsageService(getSetting, deps.now, deps)
 }
 
+/** Calls to ONE binary. Every adapter shares this spy, so a bare toHaveBeenCalledOnce breaks
+ *  whenever any other CLI-backed adapter is added — scope the assertion to the binary under test. */
+const callsTo = (spy: unknown, needle: string): unknown[][] =>
+  ((spy as { mock?: { calls?: unknown[][] } }).mock?.calls ?? []).filter((c) => String(c[0]).includes(needle))
+
 describe('UsageService', () => {
   it('uses the host platform when the caller supplies no platform', async () => {
     const execFile = vi.fn()
@@ -268,6 +273,32 @@ describe('UsageService', () => {
     const claude = (await s.report()).agents.find((r) => r.id === 'claude-code')!
     expect(claude.available).toBe(true)
     expect(claude.error).toMatch(/not signed in/)
+  })
+
+  it('Claude uses the login file on Linux without invoking security', async () => {
+    const execSpy = vi.fn(() => {
+      throw new Error('Unexpected process')
+    }) as unknown as UsageDeps['execFile']
+    const readClaudeCredsFile = vi.fn(() => 'linux-file-token')
+    const service = svc(
+      {
+        platform: 'linux',
+        execFile: execSpy,
+        readClaudeCredsFile
+      },
+      (key) => (key === 'usage.claudeKeychain' ? 'on' : null)
+    )
+    const { agents } = await service.report()
+    expect(agents.find((row) => row.id === 'claude-code')?.error).toBeNull()
+    expect(readClaudeCredsFile).toHaveBeenCalledOnce()
+    expect(callsTo(execSpy, 'security')).toHaveLength(0)
+  })
+
+  it('reports a missing macOS security executable as signed out', async () => {
+    const missing = ((_c: string, _a: string[], _options: unknown, cb: (e: Error, out: string) => void) =>
+      cb(Object.assign(new Error('security missing'), { code: 'ENOENT' }), '')) as unknown as UsageDeps['execFile']
+    const service = svc({ execFile: missing }, (key) => (key === 'usage.claudeKeychain' ? 'on' : null))
+    expect((await service.report()).agents.find((row) => row.id === 'claude-code')?.error).toMatch(/not signed in/)
   })
 
   it('claude blocked Keychain read falls back to the creds-file token (fresh-machine dogfood find)', async () => {

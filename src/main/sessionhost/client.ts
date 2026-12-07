@@ -5,6 +5,7 @@ import { HANDSHAKE_BYTES, HANDSHAKE_MS } from './limits'
 import { encodeLine, LineReader, MAX_LINE_BYTES } from '../../shared/sessionhost/framing'
 import {
   type HostInfo,
+  FileEnvError,
   type Command,
   type CommandResult,
   type Result,
@@ -74,7 +75,10 @@ export class SessionClient {
         this.pending.delete(id)
         clearTimeout(pending.timer)
         if (message.ok === true) pending.resolve(message.result as Result)
-        else pending.reject(new Error(String(message.error ?? 'Invalid response')))
+        else {
+          const reason = String(message.error ?? 'Invalid response')
+          pending.reject(message.code === 'env-from-file' ? new FileEnvError(reason) : new Error(reason))
+        }
       }
     })
   }
@@ -123,6 +127,17 @@ export class SessionClient {
     command: C,
     budgetMs = this.timeoutMs
   ): Promise<CommandResult<C>> {
+    // Older v3 hosts strip unknown launch fields. Check their signed hello before writing to the pipe.
+    // This can happen with development or copied builds. Windows setup requires both the app and
+    // its host to stop, so an installed update always starts a new host.
+    if ('launch' in command && Object.keys(command.launch.envFromFile ?? {}).length && !this.hostInfo.envFromFile) {
+      return Promise.reject(
+        new FileEnvError(
+          'This session host cannot read environment variables from files. ' +
+            'Choose File > Quit and Close All Panes, then start the app again. This closes every pane.'
+        )
+      )
+    }
     const id = this.nextId++
     const timeoutMs =
       command.op === 'kill' || command.op === 'respawn' ? Math.max(budgetMs, STOP_REQUEST_MIN_TIMEOUT_MS) : budgetMs

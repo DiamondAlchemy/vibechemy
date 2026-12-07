@@ -13,21 +13,16 @@
  * - `f.refusedMessage`, `f.refusedZero`: `sendKey` applies `tmux.ts:420`'s
  *   exact key-name guard before calling the host.
  *
- * Runtime imports (all cross-platform, zero POSIX-only calls):
- * - `node:path` (`resolve`)
- * - `@shared/launch/posix` (`posixShellQuote`, `renderPosixCommand`)
- * - `@shared/launch/parsePosix` (`parsePosixCommand`)
- * - `@shared/launch/hostLaunch` (`toHostLaunch`)
- * - `@shared/terminal/deliverText` (`deliverText`, `SUBMIT_DELAY_MS`)
+ * The file references travel beside the ordinary command through both launch paths.
  */
 import { pathKey } from '../sessionhost/pathKey'
-import { resolve } from 'node:path'
-import { posixShellQuote, renderPosixCommand } from '@shared/launch/posix'
-import { parsePosixCommand } from '@shared/launch/parsePosix'
+import { renderPosixCommand } from '@shared/launch/posix'
+import { parsePaneLaunch } from './parsePaneLaunch'
 import { toHostLaunch } from '@shared/launch/hostLaunch'
 import { deliverText, SUBMIT_DELAY_MS } from '@shared/terminal/deliverText'
 import type { HostLaunch, LaunchSpec } from '@shared/launch/types'
 import type { TransportSendResult } from '@shared/terminal/sendDelivery'
+import { FileEnvError } from '@shared/sessionhost/protocol'
 import type { SessionDescription, SessionInfo, TerminalSize } from '@shared/sessionhost/protocol'
 import type { SessionClient } from '../sessionhost/client'
 import type { TmuxApi } from './SessionManager'
@@ -100,15 +95,15 @@ export function createHostTmuxApi(client: HostApiClient, options: HostTmuxApiOpt
 
   const deadTimestamps = new Map<string, number>()
 
-  function parseCommandForHost(cwd: string, command: string): { spec: LaunchSpec; launch: HostLaunch } {
-    // Reconstruct the exact `cd -- <resolvedCwd> && <command>` string `tmux.ts:27` builds,
-    // then parse strictly with `parsePosixCommand` (no fallback on refusal).
-    const fullCommand = `cd -- ${posixShellQuote(resolve(cwd))} && ${command}`
-    const parsed = parsePosixCommand(fullCommand)
-    if (!parsed.ok) {
-      throw new Error(`Refused launch command: ${parsed.reason}`)
-    }
-    const converted = toHostLaunch(parsed.spec, { platform })
+  function parseCommandForHost(
+    cwd: string,
+    command: string,
+    envFromFile?: Record<string, string>
+  ): { spec: LaunchSpec; launch: HostLaunch } {
+    const spec = parsePaneLaunch(cwd, command, envFromFile)
+    const converted = toHostLaunch(spec, { platform })
+    const fileIssue = converted.unsupported.find((issue) => issue.field === 'envFromFile')
+    if (fileIssue) throw new FileEnvError(fileIssue.reason)
     const hardBlockers = converted.unsupported.filter(
       (issue) =>
         issue.field !== 'notice' &&
@@ -119,13 +114,14 @@ export function createHostTmuxApi(client: HostApiClient, options: HostTmuxApiOpt
       throw new Error(`Unsupported host launch: ${hardBlockers.map((b) => b.reason).join('; ')}`)
     }
     const { launch } = converted
-    if (!pathKey([...Object.keys(launch.env), ...launch.unsetEnv], platform)) {
+    const names = [...Object.keys(launch.env), ...Object.keys(launch.envFromFile ?? {}), ...launch.unsetEnv]
+    if (!pathKey(names, platform)) {
       const env = options.env ?? process.env
       const key = pathKey(Object.keys(env), platform)
       if (key && env[key] !== undefined) launch.env[key] = env[key]
       else launch.unsetEnv.push('PATH')
     }
-    return { spec: parsed.spec, launch }
+    return { spec, launch }
   }
 
   async function findSession(target: string): Promise<SessionInfo | undefined> {
@@ -174,9 +170,10 @@ export function createHostTmuxApi(client: HostApiClient, options: HostTmuxApiOpt
     name: string,
     cwd: string,
     command: string,
-    retainStartupOutput = false
+    retainStartupOutput = false,
+    envFromFile?: Record<string, string>
   ): Promise<void> {
-    const { spec, launch } = parseCommandForHost(cwd, command)
+    const { spec, launch } = parseCommandForHost(cwd, command, envFromFile)
     const size = options.initialSize?.(name) ?? defaultSize
     try {
       await client.request({ op: 'create', name, cols: size.cols, rows: size.rows, launch })
@@ -199,10 +196,10 @@ export function createHostTmuxApi(client: HostApiClient, options: HostTmuxApiOpt
     await client.request({ op: 'release', name: target })
   }
 
-  async function paneIdentity(target: string): Promise<{ paneId: string; pid: number } | null> {
+  async function paneIdentity(target: string): ReturnType<TmuxApi['paneIdentity']> {
     const info = await findSession(target)
     if (!info) return null
-    return { paneId: `%${info.serial}`, pid: info.pid ?? 0 }
+    return { paneId: `%${info.serial}`, pid: info.pid }
   }
 
   async function paneStartCommand(paneId: string): Promise<string> {
@@ -213,14 +210,19 @@ export function createHostTmuxApi(client: HostApiClient, options: HostTmuxApiOpt
     // Render the host's stored launch back into tmux's `#{pane_start_command}` form
     // (JSON-quoted when containing spaces, with trailing newline) so `recoverClaudeLaunchArgs`
     // decodes it identically to real tmux output — even across client reconnects.
-    return `${JSON.stringify(renderPosixCommand(desc.launch))}\n`
+    return `${JSON.stringify(renderPosixCommand(desc.launch, platform))}\n`
   }
 
-  async function respawnPane(paneId: string, cwd: string, command: string): Promise<void> {
+  async function respawnPane(
+    paneId: string,
+    cwd: string,
+    command: string,
+    envFromFile?: Record<string, string>
+  ): Promise<void> {
     if (!PANE_ID_RE.test(paneId)) throw new Error('An exact tmux pane id is required')
     const info = await findSession(paneId)
     if (!info) throw new Error(`Unknown pane: ${paneId}`)
-    const { spec, launch } = parseCommandForHost(cwd, command)
+    const { spec, launch } = parseCommandForHost(cwd, command, envFromFile)
     try {
       await client.request({ op: 'respawn', name: info.name, launch })
     } catch (error) {

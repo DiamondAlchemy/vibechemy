@@ -74,7 +74,7 @@ export class PresetRegistry {
     throw new Error(`Ambiguous preset "${id}" — matches ${matches.map((p) => p.id).join(', ')}. Use the exact id.`)
   }
 
-  /** Returns a single shell-string suitable as tmux's `sh -c` launch command. */
+  /** Renders the ordinary command and environment. Pass envFromFile separately to the pane backend. */
   buildLaunchCommand(preset: Preset): string {
     const parts: string[] = []
     const env = preset.env ?? {}

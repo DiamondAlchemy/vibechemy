@@ -17,6 +17,7 @@ import {
 import { execFile } from 'node:child_process'
 import { promisify } from 'node:util'
 import { tmpdir } from 'node:os'
+import { resolveClipboardCommand } from './tmuxClipboard'
 
 const pexec = promisify(execFile)
 const NAME = 'mc_test_' + process.pid
@@ -128,7 +129,12 @@ describe.skipIf(process.platform === 'win32')('tmux helpers (integration)', () =
     expect(winSize.trim()).toBe('window-size smallest')
     const { stdout: binds } = await pexec('tmux', ['-L', tmuxSocket(), 'list-keys'])
     expect(binds).toContain('WheelUpPane')
-    expect(binds).toContain('copy-pipe pbcopy')
+    const clipboard = await resolveClipboardCommand()
+    for (const table of ['copy-mode', 'copy-mode-vi']) {
+      const binding = binds.split('\n').find((line) => new RegExp(`-T\\s+${table}\\s+MouseDragEnd1Pane\\s`).test(line))
+      if (clipboard) expect(binding?.replace(/"/g, '')).toContain(`send-keys -X copy-pipe ${clipboard}`)
+      else expect(binding).toBeUndefined()
+    }
     // click-exits-copy-mode: a scrolled-back pane must not trap the next click
     expect(binds).toMatch(/copy-mode\s+MouseDown1Pane\s+send-keys -X cancel/)
     const { stdout: clip } = await pexec('tmux', ['-L', tmuxSocket(), 'show-options', '-g', 'set-clipboard'])

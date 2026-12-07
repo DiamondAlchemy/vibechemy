@@ -68,7 +68,7 @@ vi.mock('node:child_process', async (importOriginal) => ({
   execFile: Object.assign(execMock, { [Symbol.for('nodejs.util.promisify.custom')]: execMock })
 }))
 
-import * as tmux from '../../sessions/tmux'
+import * as tmux from '../../sessions/posixBackend'
 
 const SID = 'ab222222-2222-4222-8222-222222222222'
 const PROFILE_BASE = '/home/tester/.vibechemy'
@@ -420,11 +420,11 @@ describe('LaunchSpec byte-for-byte equivalence with existing launch builders', (
     const orchPresets: Preset[] = [
       orchestratorPreset('/home/tester/.vibechemy/orchestrator/mcp.json'),
       fableOrchestratorPreset('/home/tester/.vibechemy/orchestrator/mcp.json'),
-      codexOrchestratorPreset('tok-secret-123', 'http://127.0.0.1:4880/mcp', {
+      codexOrchestratorPreset('/fixture/mcp-token', 'http://127.0.0.1:4880/mcp', {
         model: 'gpt-5.6-sol',
         effort: 'ultra'
       }),
-      ...opencodeOrchestratorPresets('tok-secret-123', '/home/tester/.vibechemy/orchestrator/opencode.json'),
+      ...opencodeOrchestratorPresets('/fixture/mcp-token', '/home/tester/.vibechemy/orchestrator/opencode.json'),
       grokOrchestratorPreset('/home/tester/.vibechemy/orchestrator/grok-home'),
       personalAgentPreset({
         command: 'local-agent',
@@ -746,7 +746,7 @@ describe('LaunchSpec byte-for-byte equivalence with existing launch builders', (
 
   it('matches Claude session id, explicit resume, failover argsPrepend, revive, and Codex reopen', async () => {
     const claudeOpus = SEED_PRESETS.find((p) => p.id === 'claude-opus')!
-    const codexLead = codexOrchestratorPreset('tok-xyz', 'http://127.0.0.1:4880/mcp', {
+    const codexLead = codexOrchestratorPreset('/fixture/mcp-token', 'http://127.0.0.1:4880/mcp', {
       model: 'gpt-5.6-sol',
       effort: 'xhigh'
     })

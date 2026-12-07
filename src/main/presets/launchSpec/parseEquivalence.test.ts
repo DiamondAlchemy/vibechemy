@@ -57,7 +57,7 @@ vi.mock('node:child_process', async (importOriginal) => ({
   execFile: Object.assign(execMock, { [Symbol.for('nodejs.util.promisify.custom')]: execMock })
 }))
 
-import * as tmux from '../../sessions/tmux'
+import * as tmux from '../../sessions/posixBackend'
 
 const SID = 'ab222222-2222-4222-8222-222222222222'
 const PROFILE_BASE = '/home/tester/.vibechemy'
@@ -246,6 +246,12 @@ function lastRealTmuxCommand(): string {
 
 function assertRealStringRoundTrips(actual: string, expectedSpec: LaunchSpec): void {
   const parsed = parsePosixCommand(actual)
+  if (expectedSpec.envFromFile) {
+    // The adapter takes these references separately. Its strict parser must refuse the tmux-only wrapper.
+    expect(parsed.ok).toBe(false)
+    expect(actual).toBe(renderPosixCommand(expectedSpec))
+    return
+  }
   expect(parsed, `Failed to parse real launch string: ${actual}`).toEqual({ ok: true, spec: expectedSpec })
   if (parsed.ok) {
     expect(renderPosixCommand(parsed.spec)).toBe(actual)
@@ -360,11 +366,11 @@ describe('parsePosixCommand on every real string the app produces', () => {
       ...SEED_PRESETS,
       orchestratorPreset('/home/tester/.vibechemy/orchestrator/mcp.json'),
       fableOrchestratorPreset('/home/tester/.vibechemy/orchestrator/mcp.json'),
-      codexOrchestratorPreset('tok-secret-123', 'http://127.0.0.1:4880/mcp', {
+      codexOrchestratorPreset('/fixture/mcp-token', 'http://127.0.0.1:4880/mcp', {
         model: 'gpt-5.6-sol',
         effort: 'ultra'
       }),
-      ...opencodeOrchestratorPresets('tok-secret-123', '/home/tester/.vibechemy/orchestrator/opencode.json'),
+      ...opencodeOrchestratorPresets('/fixture/mcp-token', '/home/tester/.vibechemy/orchestrator/opencode.json'),
       grokOrchestratorPreset('/home/tester/.vibechemy/orchestrator/grok-home'),
       personalAgentPreset({
         command: 'local-agent',
@@ -505,7 +511,7 @@ describe('parsePosixCommand on every real string the app produces', () => {
 
   it('parses and re-renders revive, reopen, and legacy-override strings', async () => {
     const claudeOpus = SEED_PRESETS.find((p) => p.id === 'claude-opus')!
-    const codexLead = codexOrchestratorPreset('tok-xyz', 'http://127.0.0.1:4880/mcp', {
+    const codexLead = codexOrchestratorPreset('/fixture/mcp-token', 'http://127.0.0.1:4880/mcp', {
       model: 'gpt-5.6-sol',
       effort: 'xhigh'
     })
@@ -572,7 +578,7 @@ describe('parsePosixCommand on every real string the app produces', () => {
     async () => {
       const claudeOpus = SEED_PRESETS.find((p) => p.id === 'claude-opus')!
       const leadPreset = orchestratorPreset('/home/tester/.vibechemy/orchestrator/mcp.json')
-      const codexLead = codexOrchestratorPreset('tok-xyz', 'http://127.0.0.1:4880/mcp', {
+      const codexLead = codexOrchestratorPreset('/fixture/mcp-token', 'http://127.0.0.1:4880/mcp', {
         model: 'gpt-5.6-sol',
         effort: 'xhigh'
       })

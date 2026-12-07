@@ -11,6 +11,7 @@ import {
   pointTempDirsAt,
   socketsUnder,
   TEMP_ENV_NAMES,
+  testTempBase,
   transientRemoval,
   type WalkFs
 } from './testTmuxSandbox'
@@ -349,4 +350,33 @@ it('retries EACCES only on Windows, and the codes Node itself retries everywhere
   expect(transientRemoval('EACCES', 'linux')).toBe(false)
   expect(transientRemoval('EIO', 'win32')).toBe(false)
   expect(transientRemoval('UNKNOWN', 'darwin')).toBe(false)
+})
+
+it('roots a run in /tmp away from Windows, whatever the temp variables say', () => {
+  const never = (): string => {
+    throw new Error('the temp folder must not be resolved away from Windows')
+  }
+  expect(testTempBase('darwin', '/var/folders/zz/T', never)).toBe('/tmp')
+  expect(testTempBase('linux', '/home/someone/tmp', never)).toBe('/tmp')
+})
+
+it('roots a Windows run in the long name of a temp folder given in its short 8.3 form', () => {
+  const asked: string[] = []
+  const base = testTempBase('win32', 'C:\\Users\\RUNNER~1\\AppData\\Local\\Temp', (path) => {
+    asked.push(path)
+    return 'C:\\Users\\runneradmin\\AppData\\Local\\Temp'
+  })
+  expect(asked).toEqual(['C:\\Users\\RUNNER~1\\AppData\\Local\\Temp'])
+  expect(base).toBe('C:\\Users\\runneradmin\\AppData\\Local\\Temp')
+})
+
+// The code under test resolves folders to their long names; a run folder spelled any other way fails it.
+it.runIf(process.platform === 'win32')('makes a Windows run folder spelled the way the system resolves it', async () => {
+  const sandbox = createTmuxTestSandbox()
+  try {
+    expect(sandbox.root).toBe(realpathSync.native(sandbox.root))
+    expect(sandbox.tempRoot).toBe(realpathSync.native(sandbox.tempRoot))
+  } finally {
+    await sandbox.dispose()
+  }
 })

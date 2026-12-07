@@ -195,6 +195,28 @@ describe('toHostLaunch', () => {
     expect(spec.unsetEnv).toEqual(['CLAUDE_CONFIG_DIR', 'CLAUDE_SECURESTORAGE_CONFIG_DIR'])
   })
 
+  it('copies file references as data and detects Windows name collisions without revealing values', () => {
+    const spec: LaunchSpec = {
+      file: 'agent',
+      args: [],
+      cwd: 'C:\\work',
+      env: {},
+      unsetEnv: [],
+      envFromFile: { KEY: 'C:\\work\\token' }
+    }
+    const result = toHostLaunch(spec, { platform: 'win32' })
+    expect(result.unsupported).toEqual([])
+    expect(result.launch.env).toEqual({})
+    expect(result.launch.envFromFile).toEqual(spec.envFromFile)
+    expect(result.launch.envFromFile).not.toBe(spec.envFromFile)
+    const conflicts = toHostLaunch({ ...spec, env: { Key: 'fake-conflicting-value' } }, { platform: 'win32' })
+    expect(conflicts.unsupported).toEqual([
+      { field: 'envFromFile', reason: 'The launch specifies KEY more than once.' }
+    ])
+    const relative = toHostLaunch({ ...spec, envFromFile: { KEY: 'C:relative' } }, { platform: 'win32' })
+    expect(relative.unsupported[0].field).toBe('envFromFile')
+  })
+
   it('reports notice as unsupported and omits it from host launch', () => {
     const spec: LaunchSpec = {
       file: 'claude',

@@ -11,10 +11,10 @@ export interface Size {
   rows: number
 }
 
-/** `id` stays the same across a respawn; `pid` is the process the session is running now. */
+/** The ID survives a respawn. The PID belongs to the program or its launching shell and may be absent after exit. */
 export interface Identity {
   id: string
-  pid: number
+  pid: number | null
 }
 
 /**

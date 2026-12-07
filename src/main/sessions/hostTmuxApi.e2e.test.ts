@@ -437,7 +437,44 @@ describe('SessionManager end-to-end on createHostTmuxApi (no tmux)', { timeout: 
     expect(await api.hasSession(row.tmuxName)).toBe(false)
     expect(await api.isPaneLive(row.tmuxName)).toBe(false)
     expect(manager.rowById(row.id)?.status).toBe('exited')
-    await waitFor(() => !pidAlive(ident!.pid), 'killed pid to exit')
+    expect(ident!.pid).not.toBeNull()
+    await waitFor(() => !pidAlive(ident!.pid!), 'killed pid to exit')
+  })
+
+  it('keeps file contents out of the host request, failed row and activity record', async () => {
+    const key = join(dir, 'key')
+    const missing = join(dir, 'missing')
+    const fake = 'obvious-fake-partial-read'
+    writeFileSync(key, fake)
+    const files = { MC_FIRST: key, MC_SECOND: missing }
+    const requests: string[] = []
+    const api = createHostTmuxApi({
+      request: (command) => {
+        requests.push(JSON.stringify(command))
+        return client!.request(command)
+      }
+    })
+    const { manager } = makeManager(
+      [
+        {
+          id: 'lead',
+          name: 'Lead',
+          command: process.execPath,
+          args: [fixturePath, 'stay'],
+          env: {},
+          envFromFile: files
+        }
+      ],
+      api
+    )
+    await expect(manager.spawn('lead', dir, null)).rejects.toMatchObject({ code: 'env-from-file' })
+    const row = [...db.rows.values()][0]
+    expect(row.status).toBe('failed')
+    expect(row.lastOutput).toContain('MC_SECOND: ' + missing)
+    const create = requests.map((line) => JSON.parse(line)).find((cmd) => cmd.op === 'create')
+    expect(create.launch.envFromFile).toEqual(files)
+    expect(activities.at(-1)).toMatchObject({ kind: 'spawn_failed', meta: { kind: 'env-from-file' } })
+    expect(JSON.stringify([requests, row, activities])).not.toContain(fake)
   })
 
   it('captures startup output and classifies failure when a program dies at startup', async () => {
@@ -621,6 +658,7 @@ describe('SessionManager end-to-end on createHostTmuxApi (no tmux)', { timeout: 
 
       const afterSwitch = await api.paneIdentity(row.tmuxName)
       expect(afterSwitch?.paneId).toBe(before!.paneId)
+      expect(afterSwitch?.pid).toBeGreaterThan(0)
       expect(afterSwitch?.pid).not.toBe(before!.pid)
 
       await waitFor(() => readStarts().length >= 2, 'second claude start')
@@ -655,6 +693,8 @@ describe('SessionManager end-to-end on createHostTmuxApi (no tmux)', { timeout: 
     const b = await m1.spawn('worker', dir, null)
     const pidA = (await api1.paneIdentity(a.tmuxName))!.pid
     const pidB = (await api1.paneIdentity(b.tmuxName))!.pid
+    expect(pidA).toBeGreaterThan(0)
+    expect(pidB).toBeGreaterThan(0)
 
     // Simulate app restart: disconnect the first client while the host server stays alive.
     client!.close()

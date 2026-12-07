@@ -8,10 +8,12 @@ import {
   resolveExecutable,
   windowsArguments
 } from './launch'
+import { closeSync, constants, fstatSync, openSync, readFileSync } from 'node:fs'
+import { fileEnvIssue, fileEnvReadMessage } from '../../shared/launch/envFromFile'
 import * as pty from 'node-pty'
 import { Terminal } from '@xterm/headless'
 import { SerializeAddon } from '@xterm/addon-serialize'
-import { DEFAULT_SCROLLBACK, type Launch } from '../../shared/sessionhost/protocol'
+import { DEFAULT_SCROLLBACK, FileEnvError, type Launch } from '../../shared/sessionhost/protocol'
 
 export interface ProgramExit {
   exitCode: number
@@ -70,6 +72,25 @@ function queryReplyWriter(child: pty.IPty): Program['writeQueryReply'] {
   }
 }
 
+function readEnvFile(name: string, file: string): string {
+  try {
+    // Opening a FIFO for a blocking read could stall every session on the host.
+    const fd = openSync(file, constants.O_RDONLY | constants.O_NONBLOCK)
+    try {
+      if (fstatSync(fd).isFile()) {
+        // Match the trailing line feeds removed by POSIX command substitution.
+        const value = readFileSync(fd, 'utf8').replace(/\n+$/, '')
+        if (value && !/[\s\p{Cc}]/u.test(value)) return value
+      }
+    } finally {
+      closeSync(fd)
+    }
+  } catch {
+    // Report the variable and path for open, read and close errors alike.
+  }
+  throw new FileEnvError(fileEnvReadMessage(name, file))
+}
+
 export function terminalEnv(
   launch: Launch,
   inherited: NodeJS.ProcessEnv,
@@ -84,6 +105,9 @@ export function terminalEnv(
   variables.delete('ELECTRON_RUN_AS_NODE')
   for (const name of launch.unsetEnv) variables.delete(key(name))
   for (const [name, value] of Object.entries(launch.env)) set(name, value)
+  const issue = fileEnvIssue(launch, platform, ['TERM'])
+  if (issue) throw new FileEnvError(issue)
+  for (const [name, file] of Object.entries(launch.envFromFile ?? {})) set(name, readEnvFile(name, file))
   set('TERM', 'xterm-256color')
   return Object.fromEntries(variables.values())
 }

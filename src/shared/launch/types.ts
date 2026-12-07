@@ -19,6 +19,7 @@ export interface LaunchSpec {
   cwd: string
   /** Environment variables to set on top of the inherited environment (key insertion order preserved). */
   env: Record<string, string>
+  envFromFile?: Record<string, string>
   /** Environment variable names to remove from the inherited environment before applying `env`. */
   unsetEnv: string[]
   /** Optional notice line printed before the program starts (e.g. Claude resume-picker notice). */
@@ -34,10 +35,11 @@ export interface HostLaunch {
   args: string[]
   cwd: string
   env: Record<string, string>
+  envFromFile?: Record<string, string>
   unsetEnv: string[]
 }
 
-export type HostLaunchField = 'notice' | 'file' | 'args' | 'cwd' | 'env' | 'unsetEnv'
+export type HostLaunchField = keyof LaunchSpec
 
 export interface HostLaunchUnsupported {
   field: HostLaunchField

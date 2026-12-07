@@ -1,4 +1,4 @@
-import { boundLastOutput } from './blackbox'
+import { boundLastOutput, LAST_OUTPUT_MAX_LINES } from './blackbox'
 
 export interface StartupProbe {
   live: (name: string) => Promise<boolean>
@@ -28,11 +28,16 @@ export async function verifyStartup(name: string, probe: StartupProbe): Promise<
         timer.unref?.()
       }))
   const deadline = now() + (probe.durationMs ?? 2500)
+  const capture = (): Promise<string> => probe.capture(name, LAST_OUTPUT_MAX_LINES).catch(() => '')
   let output = ''
   for (;;) {
-    const captured = await probe.capture(name, 200).catch(() => '')
+    const captured = await capture()
     if (captured.trim()) output = boundLastOutput(captured)
-    if (!(await probe.live(name))) throw new StartupExitError(output)
+    if (!(await probe.live(name))) {
+      // The pane may have printed its last line between the capture and the liveness check.
+      const finalOutput = boundLastOutput(await capture())
+      throw new StartupExitError(finalOutput.trim() ? finalOutput : output)
+    }
     if (now() >= deadline) return
     await delay(Math.min(probe.pollMs ?? 100, deadline - now()))
   }
